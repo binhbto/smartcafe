@@ -1,0 +1,220 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+class IntegratedCashierController extends Controller
+{
+    private const OPEN = ['pending','confirmed','preparing','ready'];
+
+    public function pos(Request $request, CashierController $cashier)
+    {
+        $data = $cashier->bootstrap()->getData(true);
+        $categories = collect($data['categories'])->map(fn ($row) => (object)$row);
+        $groups = collect($data['option_groups'])->map(function ($row) use ($data) {
+            $group = (object)$row;
+            $group->values = collect($data['option_values'])->where('option_group_id',$group->id)->values();
+            return $group;
+        });
+        $products = collect($data['products'])->groupBy('id')->map(function ($rows) use ($categories,$groups) {
+            $product = (object)$rows->first();
+            $product->category = $categories->firstWhere('id',$product->category_id);
+            $product->variants = $rows->map(fn ($row) => (object)['id'=>$row['variant_id'],'name'=>$row['variant_name'],'extra_price'=>$row['extra_price']])->values();
+            $product->optionGroups = $groups->where('product_id',$product->id)->values();
+            return $product;
+        })->values();
+        $tables = DB::table('cafe_tables')->whereNotIn('status',['inactive','reserved'])->orderBy('table_number')->get(['id','table_number','status']);
+        $recentOrders = DB::table('orders as o')->leftJoin('cafe_tables as t','t.id','=','o.table_id')->whereDate('o.created_at',today())->latest('o.created_at')->limit(6)->get(['o.order_code','o.total_amount','t.table_number']);
+        $editing = null;
+        if ($request->filled('order_id')) {
+            $editing = DB::table('orders')->where('id',$request->integer('order_id'))->first();
+            abort_unless($editing && in_array($editing->status,['pending','confirmed'],true) && in_array($editing->order_type,['dine_in','takeaway'],true),404);
+        }
+        return view('cashier.pos',compact('categories','products','tables','recentOrders','editing'));
+    }
+
+    public function store(Request $request, CashierController $cashier)
+    {
+        $data = $request->validate([
+            'action'=>'required|in:send_barista,pay_now',
+            'checkout_key'=>'required|uuid',
+            'order_id'=>'nullable|integer|exists:orders,id',
+            'payment_method'=>'nullable|required_if:action,pay_now|in:cash,vietqr',
+            'order_type'=>'required|in:dine_in,takeaway',
+            'table_id'=>'nullable|required_if:order_type,dine_in|integer|exists:cafe_tables,id',
+            'cash_received'=>'nullable|numeric|min:0|max:9999999999',
+            'order_note'=>'nullable|string|max:500',
+            'items'=>'required|array|min:1|max:50',
+            'items.*.variant_id'=>'required|integer|exists:product_variants,id',
+            'items.*.quantity'=>'required|integer|min:1|max:99',
+            'items.*.options'=>'nullable|array|max:20',
+            'items.*.options.*'=>'integer|exists:option_values,id',
+            'items.*.note'=>'nullable|string|max:500',
+        ]);
+        return DB::transaction(function () use ($request,$cashier,$data) {
+            // Serialize retries from the same cashier for a new checkout.
+            DB::table('users')->where('id',$request->user()->id)->lockForUpdate()->first();
+            $code = 'POS-'.strtoupper(substr(hash('sha256',$request->user()->id.'|'.$data['checkout_key']),0,16));
+            $existing = DB::table('orders')->where('order_code',$code)->first();
+            if ($existing) return response()->json(['success'=>true,'payment_url'=>route('cashier.payment',['order_id'=>$existing->id])]);
+            $editing = null;
+            if (!empty($data['order_id'])) {
+                $editing = DB::table('orders')->where('id',$data['order_id'])->lockForUpdate()->first();
+                if (DB::table('audit_logs')->where('user_id',$request->user()->id)->where('entity_id',$data['order_id'])->where('action','cashier_add_items')->where('reason',$code)->exists()) return response()->json(['success'=>true,'payment_url'=>route('cashier.payment',['order_id'=>$data['order_id']])]);
+                if (!$editing || !in_array($editing->status,['pending','confirmed'],true) || DB::table('payments')->where('order_id',$editing->id)->where('status','completed')->exists()) {
+                    throw ValidationException::withMessages(['order_id'=>'Chỉ thêm món cho đơn chưa thanh toán và chưa pha chế.']);
+                }
+            }
+            $request->merge([
+                'customer_name'=>'Khách tại quầy',
+                'order_id'=>$editing?->id,
+                'table_id'=>$editing ? $editing->table_id : ($data['table_id']??null),
+                'order_type'=>$editing ? $editing->order_type : $data['order_type'],
+                'items'=>array_map(fn ($item) => [
+                    'variant_id'=>$item['variant_id'],'quantity'=>$item['quantity'],
+                    'option_value_ids'=>$item['options']??[],'note'=>$item['note']??null
+                ],$data['items'])
+            ]);
+            $created = $cashier->addItems($request,$code)->getData(true);
+            $id = $created['order_id'];
+            if ($editing) $this->audit($request,$id,'cashier_add_items',$code);
+            if (!$editing && $data['action'] === 'pay_now' && $data['payment_method'] === 'cash') {
+                $request->merge(['amount'=>$created['total_amount'],'cash_received'=>$data['cash_received']??null]);
+                $cashier->cashPayment($request,$id);
+                $order = DB::table('orders')->where('id',$id)->first();
+                $order->table = $order->table_id ? DB::table('cafe_tables')->where('id',$order->table_id)->first(['table_number']) : null;
+                $order->items = DB::table('order_items')->where('order_id',$id)->get();
+                $payment = DB::table('payments')->where('order_id',$id)->latest('id')->first();
+                return response()->json(['success'=>true,'order'=>$order,'payment'=>$payment],201);
+            }
+            return response()->json(['success'=>true,'message'=>'Đã lưu đơn. Pha chế nhận đơn sau khi thanh toán.','payment_url'=>route('cashier.payment',['order_id'=>$id])],201);
+        },3);
+    }
+
+    private function orderQuery()
+    {
+        return DB::table('orders as o')->leftJoin('cafe_tables as t','t.id','=','o.table_id')
+            ->leftJoin('barista_order_state as b','b.order_id','=','o.id')
+            ->select('o.*','t.table_number','b.preparation_status')
+            ->selectSub(fn ($q) => $q->from('payments')->selectRaw('COALESCE(SUM(amount),0)')->whereColumn('order_id','o.id')->where('status','completed'),'paid');
+    }
+
+    public function orders(Request $request)
+    {
+        $data = $request->validate(['q'=>'nullable|string|max:100','status'=>'nullable|in:pending,confirmed,preparing,ready,completed,cancelled']);
+        $query = $this->orderQuery();
+        if (!empty($data['q'])) $query->where(fn ($q) => $q->where('o.order_code','like','%'.$data['q'].'%')->orWhere('o.customer_name','like','%'.$data['q'].'%')->orWhere('t.table_number','like','%'.$data['q'].'%'));
+        if (!empty($data['status'])) $query->where('o.status',$data['status']);
+        $orders = $query->latest('o.id')->paginate(20)->withQueryString();
+        return view('cashier.orders',compact('orders'));
+    }
+
+    public function payment(Request $request)
+    {
+        $data = $request->validate(['order_id'=>'nullable|integer']);
+        $unpaid = $this->orderQuery()->whereIn('o.status',self::OPEN)
+            ->whereRaw("o.total_amount > (SELECT COALESCE(SUM(p.amount),0) FROM payments p WHERE p.order_id=o.id AND p.status='completed')")
+            ->latest('o.id')->paginate(20)->withQueryString();
+        $order = isset($data['order_id']) ? $this->orderQuery()->where('o.id',$data['order_id'])->first() : null;
+        abort_if(isset($data['order_id']) && !$order,404);
+        $items = $order ? DB::table('order_items')->where('order_id',$order->id)->get() : collect();
+        $options = DB::table('order_item_options')->whereIn('order_item_id',$items->pluck('id'))->get()->groupBy('order_item_id');
+        $payments = $order ? DB::table('payments')->where('order_id',$order->id)->orderBy('id')->get() : collect();
+        $due = $order ? max(0,round((float)$order->total_amount-(float)$order->paid,2)) : 0;
+        $bank = config('vietqr');
+        $qr = $order && $due > 0 && in_array($order->status,self::OPEN,true) && $this->bankReady()
+            ? 'https://img.vietqr.io/image/'.$bank['bank_bin'].'-'.$bank['account_number'].'-compact2.png?'.http_build_query(['amount'=>number_format($due,0,'.',''),'addInfo'=>$order->order_code,'accountName'=>$bank['account_name']]) : null;
+        // VietQR works with integer VND amounts only.
+        if (floor($due) != $due) $qr = null;
+        return view('cashier.payment',compact('unpaid','order','items','options','payments','due','qr','bank'));
+    }
+
+    private function bankReady(): bool
+    {
+        return preg_match('/^[0-9]{6}$/',(string)config('vietqr.bank_bin')) === 1
+            && preg_match('/^[0-9]{4,30}$/',(string)config('vietqr.account_number')) === 1
+            && trim((string)config('vietqr.account_name')) !== '';
+    }
+
+    public function process(Request $request, int $id, CashierController $cashier)
+    {
+        $data = $request->validate([
+            'method'=>'required|in:cash,vietqr','cash_received'=>'required_if:method,cash|nullable|numeric|min:0|max:9999999999',
+            'confirmed' => 'exclude_unless:method,vietqr|required|accepted','transfer_reference'=>'required_if:method,vietqr|nullable|string|max:100',
+            'expected_due'=>'required|numeric|min:0'
+        ]);
+        DB::transaction(function () use ($request,$id,$cashier,$data) {
+            $order = DB::table('orders')->where('id',$id)->lockForUpdate()->first();
+            abort_unless($order,404);
+            if (!in_array($order->status,self::OPEN,true)) throw ValidationException::withMessages(['method'=>'Đơn đã đóng.']);
+            $paid = (float)DB::table('payments')->where('order_id',$id)->where('status','completed')->sum('amount');
+            $due = round((float)$order->total_amount-$paid,2);
+            if ($due <= 0 || abs($due-(float)$data['expected_due']) > 0.001) throw ValidationException::withMessages(['method'=>'Số dư đã thay đổi. Hãy tải lại trang.']);
+            if ($data['method'] === 'cash') {
+                $request->merge(['amount'=>$due]);
+                $cashier->cashPayment($request,$id);
+                return;
+            }
+            if (!$this->bankReady() || floor($due) != $due) throw ValidationException::withMessages(['method'=>'VietQR chưa được cấu hình hoặc số tiền không hợp lệ.']);
+            $ref = trim($data['transfer_reference']);
+            if ($ref === '') throw ValidationException::withMessages(['transfer_reference'=>'Nhập mã giao dịch ngân hàng.']);
+            // Unique payment_code also prevents reusing the same transfer reference concurrently.
+            $code = 'QR-'.hash('sha256',strtoupper($ref));
+            if (DB::table('payments')->where('payment_code',$code)->exists()) throw ValidationException::withMessages(['transfer_reference'=>'Mã giao dịch đã được sử dụng.']);
+            $inserted = DB::table('payments')->insertOrIgnore([
+                'order_id'=>$id,'payment_code'=>$code,'method'=>'vietqr','status'=>'completed','amount'=>$due,
+                'provider'=>'VietQR-manual','provider_transaction_id'=>$ref,'qr_content'=>$order->order_code,
+                'paid_at'=>now(),'created_at'=>now(),'updated_at'=>now(),
+            ]);
+            if ($inserted !== 1) throw ValidationException::withMessages(['transfer_reference'=>'Không ghi được giao dịch (có thể bị trùng).']);
+            DB::table('barista_order_state')->insertOrIgnore(['order_id'=>$id,'preparation_status'=>'queue','created_at'=>now(),'updated_at'=>now()]);
+            DB::table('orders')->where('id',$id)->update(['status'=>'completed','completed_at'=>now(),'updated_at'=>now()]);
+            $this->releaseTable($order);
+            $this->audit($request,$id,'vietqr_manual_confirmation',$ref);
+        },3);
+        return redirect()->route('cashier.payment',['order_id'=>$id])->with('success','Đã ghi nhận thanh toán.');
+    }
+
+    public function cancel(Request $request, int $id)
+    {
+        $data = $request->validate(['reason'=>'required|string|max:500','item_id'=>'nullable|integer']);
+        DB::transaction(function () use ($request,$id,$data) {
+            $order = DB::table('orders')->where('id',$id)->lockForUpdate()->first();
+            abort_unless($order,404);
+            if (!in_array($order->status,['pending','confirmed'],true) || DB::table('payments')->where('order_id',$id)->where('status','completed')->exists()
+                || DB::table('order_items')->where('order_id',$id)->whereNotNull('stock_deducted_at')->exists()
+                || DB::table('order_items')->where('order_id',$id)->whereNotIn('status',['pending','cancelled'])->exists()
+            ) throw ValidationException::withMessages(['reason'=>'Chỉ được hủy đơn chưa thanh toán/chưa pha chế/chưa trừ kho.']);
+            $items = DB::table('order_items')->where('order_id',$id)->where('status','pending');
+            if (!empty($data['item_id'])) $items->where('id',$data['item_id']);
+            abort_unless($items->update(['status'=>'cancelled','updated_at'=>now()]) > 0,404);
+            $remaining = DB::table('order_items')->where('order_id',$id)->where('status','!=','cancelled');
+            if (!$remaining->exists()) {
+                DB::table('orders')->where('id',$id)->update(['status'=>'cancelled','subtotal'=>0,'discount_total'=>0,'total_amount'=>0,'cancelled_at'=>now(),'cancellation_reason'=>$data['reason'],'updated_at'=>now()]);
+                $this->releaseTable($order);
+            } else {
+                // Do not recalculate an existing promotion inaccurately.
+                if ((float)$order->discount_total > 0) throw ValidationException::withMessages(['reason'=>'Đơn có khuyến mãi: không hủy riêng món.']);
+                $subtotal = $remaining->sum('line_total');
+                DB::table('orders')->where('id',$id)->update(['subtotal'=>$subtotal,'total_amount'=>$subtotal,'updated_at'=>now()]);
+            }
+            $this->audit($request,$id,'cashier_cancel',$data['reason']);
+        },3);
+        return back()->with('success','Đã cập nhật đơn.');
+    }
+
+    private function releaseTable(object $order): void
+    {
+        if ($order->table_id && !DB::table('orders')->where('table_id',$order->table_id)->where('id','!=',$order->id)->whereIn('status',self::OPEN)->exists()) {
+            DB::table('cafe_tables')->where('id',$order->table_id)->where('status','occupied')->update(['status'=>'available','updated_at'=>now()]);
+        }
+    }
+
+    private function audit(Request $request,int $id,string $action,string $reason): void
+    {
+        DB::table('audit_logs')->insert(['user_id'=>$request->user()->id,'action'=>$action,'entity_type'=>'order','entity_id'=>$id,'reason'=>$reason,'ip_address'=>$request->ip(),'created_at'=>now()]);
+    }
+}

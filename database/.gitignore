@@ -1,0 +1,7 @@
+*.sqlite*
+.env
+/vendor
+/node_modules
+/storage/logs/*.log
+/storage/logs/browser.log
+.phpunit.result.cache

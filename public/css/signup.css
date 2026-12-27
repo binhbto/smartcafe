@@ -1,0 +1,17 @@
+/* Họa tiết chấm hạt cà phê nhẹ nhàng cho cột thương hiệu */
+        .bg-coffee-pattern {
+            background-color: #2C1E16;
+            background-image: radial-gradient(#4A3525 1.25px, transparent 1.25px);
+            background-size: 24px 24px;
+        }
+        /* Thanh cuộn tinh tế cho form trên màn hình nhỏ */
+        ::-webkit-scrollbar {
+            width: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #FAF6F0;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #D6C7B5;
+            border-radius: 9999px;
+        }

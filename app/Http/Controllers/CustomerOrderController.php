@@ -1,7 +1,7 @@
 <?php
 
 namespace App\Http\Controllers;
-
+use App\Services\PromotionService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -53,25 +53,30 @@ class CustomerOrderController extends Controller
                 return $g;
             })->values();
         }
+        $promotionService = app(PromotionService::class);
+
+foreach ($products as $product) {
+
+    $variant = $product->variants->first();
+
+    $price = (float) $product->base_price
+        + (float) ($variant->extra_price ?? 0);
+
+    $product->promotion = $product->available
+        ? $promotionService->calculate([
+            [
+                'product_id' => $product->id,
+                'quantity' => 1,
+                'line_total' => $price,
+            ],
+        ], false, null, 'product', true)
+        : null;
+}
         return response()->json(['table' => $table, 'categories' => $categories, 'products' => $products]);
     }
-
-    public function store(Request $request, string $token)
-    {
-        $table = $this->table($token);
-        abort_unless($table, 404);
-        $data = $request->validate([
-            'customer_name' => 'required|string|min:1|max:100',
-            'items' => 'required|array|min:1|max:40',
-            'items.*.product_id' => 'required|integer',
-            'items.*.variant_id' => 'nullable|integer',
-            'items.*.option_value_ids' => 'sometimes|array|max:30',
-            'items.*.option_value_ids.*' => 'integer|distinct',
-            'items.*.quantity' => 'required|integer|min:1|max:30',
-            'items.*.note' => 'nullable|string|max:500',
-        ]);
-        $result = DB::transaction(function () use ($data, $table) {
-            $lines = []; $subtotal = 0;
+    private function priceItems(array $data): array
+{
+    $lines = []; $subtotal = 0;
             foreach ($data['items'] as $input) {
                 $product = DB::table('products as p')->join('categories as c', 'c.id', '=', 'p.category_id')
                     ->where('p.id', $input['product_id'])->where('p.is_active', 1)
@@ -106,7 +111,70 @@ class CustomerOrderController extends Controller
                 $subtotal += $lineTotal;
                 $lines[] = compact('product', 'variant', 'unit', 'optionsTotal', 'lineTotal', 'selected', 'input');
             }
+
+    return [
+        'lines' => $lines,
+        'subtotal' => $subtotal,
+    ];
+}
+public function quote(Request $request, string $token)
+{
+    abort_unless($this->table($token), 404);
+
+    $data = $request->validate([
+        'items' => 'required|array|min:1|max:40',
+        'items.*.product_id' => 'required|integer',
+        'items.*.variant_id' => 'nullable|integer',
+        'items.*.option_value_ids' => 'sometimes|array|max:30',
+        'items.*.option_value_ids.*' => 'integer',
+        'items.*.quantity' => 'required|integer|min:1|max:30',
+        'items.*.note' => 'nullable|string|max:500',
+    ]);
+
+    $priced = $this->priceItems($data);
+
+    $items = array_map(fn ($line) => [
+        'product_id' => $line['product']->id,
+        'quantity' => $line['input']['quantity'],
+        'line_total' => $line['lineTotal'],
+    ], $priced['lines']);
+
+    $result = app(PromotionService::class)
+        ->calculate($items);
+
+    return response()->json($result);
+}
+    public function store(Request $request, string $token)
+    {
+        $table = $this->table($token);
+        abort_unless($table, 404);
+        $data = $request->validate([
+            'expected_total' => 'required|numeric|gt:0',
+            'customer_name' => 'required|string|min:1|max:100',
+            'items' => 'required|array|min:1|max:40',
+            'items.*.product_id' => 'required|integer',
+            'items.*.variant_id' => 'nullable|integer',
+            'items.*.option_value_ids' => 'sometimes|array|max:30',
+            'items.*.option_value_ids.*' => 'integer|distinct',
+            'items.*.quantity' => 'required|integer|min:1|max:30',
+            'items.*.note' => 'nullable|string|max:500',
+        ]);
+        $result = DB::transaction(function () use ($data, $table) {
+            $priced = $this->priceItems($data);
+
+$lines = $priced['lines'];
+$subtotal = $priced['subtotal'];
             $now = now();
+            $activeTable = DB::table('cafe_tables')
+    ->where('id', $table->id)
+    ->lockForUpdate()
+    ->first();
+
+if (!$activeTable || $activeTable->status === 'inactive') {
+    throw ValidationException::withMessages([
+        'table' => 'Bàn đã ngừng nhận đơn hàng.'
+    ]);
+}
             $orderId = DB::table('orders')->insertGetId([
                 'order_code' => 'QR-'.Str::upper(Str::random(12)), 'table_id' => $table->id,
                 'user_id' => null,
@@ -130,12 +198,46 @@ class CustomerOrderController extends Controller
                     'extra_price' => $v['price'], 'created_at' => $now, 'updated_at' => $now,
                 ]);
             }
-            return ['id' => $orderId, 'total' => $subtotal];
+            $promotion = app(PromotionService::class)
+    ->applyToOrder(
+        $orderId,
+        null,
+        array_map(fn ($line) => [
+            'product_id' => $line['product']->id,
+            'quantity' => $line['input']['quantity'],
+            'line_total' => $line['lineTotal'],
+        ], $lines)
+    );
+
+// Kiểm tra giá không thay đổi so với lúc khách xác nhận.
+if (abs(
+    (float) $promotion['total_amount']
+    - (float) $data['expected_total']
+) > 0.001) {
+    throw ValidationException::withMessages([
+        'items' => 'Giá hoặc khuyến mãi đã thay đổi. Vui lòng kiểm tra lại giỏ hàng.',
+    ]);
+}
+
+return [
+    'id' => $orderId,
+    'subtotal' => $promotion['subtotal'],
+    'discount' => $promotion['discount_amount'],
+    'promotion_name' => $promotion['promotion_name'],
+    'total' => $promotion['total_amount'],
+];
         });
         $owned = session('customer_order_ids', []);
         $owned[] = $result['id'];
         session(['customer_order_ids' => array_slice(array_unique($owned), -30)]);
-        return response()->json(['order_id' => $result['id'], 'total_amount' => $result['total'], 'payment_status' => 'pending'], 201);
+        return response()->json([
+    'order_id' => $result['id'],
+    'subtotal' => $result['subtotal'],
+    'discount_amount' => $result['discount'],
+    'promotion_name' => $result['promotion_name'],
+    'total_amount' => $result['total'],
+    'payment_status' => 'pending',
+], 201);
     }
 
     public function status(int $orderId)

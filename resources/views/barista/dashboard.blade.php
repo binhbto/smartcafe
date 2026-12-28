@@ -153,25 +153,7 @@
     <form method="POST" action="{{ route('logout') }}" class="shrink-0">@csrf<button title="Đăng xuất" type="submit" class="text-xs font-bold bg-roast px-2 py-2 rounded-lg">Đăng xuất</button></form></header>
 
     <!-- ==================== 2. THANH TỔNG HỢP MẺ PHA CHẾ THÔNG MINH (FIFO SMART BATCH BAR) ==================== -->
-    <section class="shrink-0 bg-latte border-b-2 border-roast/15 px-3 sm:px-4 py-2.5 shadow-2xs z-20">
-        <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
-            <div class="flex items-center gap-2">
-                <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-espresso text-amber-400 text-xs font-extrabold">
-                    <i data-lucide="layers" class="w-3.5 h-3.5"></i>
-                    <span>Gom Mẻ FIFO Đang Pha</span>
-                </span>
-                <span class="text-xs font-semibold text-roast hidden sm:inline">
-                    Ưu tiên đơn cũ nhất trên cùng • Tối đa 3 ly/mẻ • Tách riêng thẻ đỏ cho ghi chú đặc biệt
-                </span>
-            </div>
-            <div class="flex items-center gap-2 text-[11px] font-bold text-roast">
-                <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-white border border-caramel"></span> Mẻ chuẩn (Gom chung)</span>
-                <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-red-50 border border-red-400"></span> Tách riêng (Ghi chú đặc biệt)</span>
-            </div>
-        </div>
 
-        <div id="batch-summary-container" class="flex items-stretch gap-2.5 overflow-x-auto custom-scroll pb-1"></div>
-    </section>
 
     <!-- ==================== 3. BẢNG ĐIỀU PHỐI ĐƠN HÀNG 3 CỘT KANBAN KDS (STRICT TOP-DOWN FIFO) ==================== -->
     <main class="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-3 p-3 sm:p-4 lg:overflow-hidden bg-cream">

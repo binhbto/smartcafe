@@ -186,30 +186,168 @@
                      data-name="{{ mb_strtolower($prod->name) }}"
                      onclick="handleProductClick({{ $prod->id }})">
 
-                    <div>
-                        <div style="height: 75px; background: #f8fafc; border-radius: 10px; display: flex; align-items: center; justify-content: center; font-size: 38px; margin-bottom: 8px;">
-                            {{ $emoji }}
-                        </div>
-                        <h4 style="font-size: 14px; font-weight: 800; color: #0f172a; margin: 0 0 4px; line-height: 1.3;">
-                            {{ $prod->name }}
-                        </h4>
-                        <span class="subtle" style="font-size: 11px; display: block; margin-bottom: 8px;">
-                            {{ $prod->category->name ?? 'Đồ uống' }}
-                        </span>
-                    </div>
+                 <div>
 
-                    <div style="border-top: 1px dashed #e2e8f0; padding-top: 8px; display: flex; justify-content: space-between; align-items: center;">
-                        <span style="font-size: 13px; font-weight: 800; color: var(--coffee);">
-                            {{ number_format($minPrice, 0, ',', '.') }} đ
-                        </span>
+    <!-- Hình ảnh sản phẩm -->
+    <div style="height: 150px;
+                position: relative;
+                background: #f8fafc;
+                border-radius: 10px;
+                overflow: hidden;
+                margin-bottom: 8px;
+                display: flex;
+                align-items: center;
+                justify-content: center;">
 
-                        <button type="button"
-                                style="border: 0; background: #f0fdf4; color: #15803d; border: 1px solid #bbf7d0; font-size: 11px; font-weight: 700; padding: 4px 10px; border-radius: 6px; cursor: pointer;"
-                                onclick="quickAddToCart(event, {{ $prod->id }})"
-                                title="Thêm nhanh vào giỏ">
-                            ＋ Thêm
-                        </button>
-                    </div>
+        @if(!empty($prod->image))
+
+            <img src="{{ asset($prod->image) }}"
+                 alt="{{ $prod->name }}"
+                 loading="lazy"
+                 style="width: 100%;
+                        height: 100%;
+                        object-fit: cover;"
+                 onerror="this.style.display='none';
+                          this.nextElementSibling.style.display='block';">
+
+            <span style="display: none; font-size: 38px;">
+                {{ $emoji }}
+            </span>
+
+        @else
+
+            <span style="font-size: 38px;">
+                {{ $emoji }}
+            </span>
+
+        @endif
+
+        <!-- Nhãn khuyến mãi nằm đè trên ảnh -->
+        @if(!empty($prod->promotion['promotion_id']))
+
+            <div style="position: absolute;
+                        top: 8px;
+                        left: 8px;
+                        z-index: 2;
+                        background: #dc2626;
+                        color: white;
+                        padding: 4px 8px;
+                        border-radius: 6px;
+                        font-size: 11px;
+                        font-weight: 800;
+                        white-space: nowrap;">
+
+                @if($minPrice >= ($prod->promotion['min_order_amount'] ?? 0))
+
+                    -{{ number_format(
+                        $prod->promotion['discount_amount'],
+                        0, ',', '.'
+                    ) }}đ
+
+                @else
+
+                    Khuyến mãi
+
+                @endif
+
+            </div>
+
+        @endif
+
+    </div>
+
+    <!-- Tên sản phẩm -->
+    <h4 style="font-size: 14px;
+               font-weight: 800;
+               color: #0f172a;
+               margin: 0 0 4px;
+               line-height: 1.3;">
+
+        {{ $prod->name }}
+
+    </h4>
+
+    <!-- Danh mục -->
+    <span class="subtle"
+          style="font-size: 11px;
+                 display: block;
+                 margin-bottom: 8px;">
+
+        {{ $prod->category->name ?? 'Đồ uống' }}
+
+    </span>
+
+</div>
+
+<!-- Giá bán và nút thêm sản phẩm -->
+<div style="border-top: 1px dashed #e2e8f0;
+            padding-top: 8px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 6px;">
+
+    <div>
+
+        @if(!empty($prod->promotion['promotion_id']) &&
+            $minPrice >= ($prod->promotion['min_order_amount'] ?? 0))
+
+            <!-- Giá gốc -->
+            <div style="font-size: 11px;
+                        color: #94a3b8;
+                        text-decoration: line-through;">
+
+                {{ number_format($minPrice, 0, ',', '.') }} đ
+
+            </div>
+
+            <!-- Giá ưu đãi -->
+            <div style="font-size: 15px;
+                        font-weight: 800;
+                        color: #dc2626;"
+                 title="Giá ưu đãi dự kiến cho một sản phẩm">
+
+                {{ number_format(
+                    $prod->promotion['total_amount'],
+                    0, ',', '.'
+                ) }} đ
+
+            </div>
+
+        @else
+
+            <span style="font-size: 14px;
+                         font-weight: 800;
+                         color: var(--coffee);">
+
+                {{ number_format($minPrice, 0, ',', '.') }} đ
+
+            </span>
+
+        @endif
+
+    </div>
+
+    <!-- Nút thêm -->
+    <button type="button"
+            style="border: 1px solid #bbf7d0;
+                   background: #f0fdf4;
+                   color: #15803d;
+                   font-size: 11px;
+                   font-weight: 700;
+                   padding: 6px 10px;
+                   border-radius: 6px;
+                   cursor: pointer;
+                   white-space: nowrap;
+                   flex-shrink: 0;"
+            onclick="quickAddToCart(event, {{ $prod->id }})"
+            title="Thêm nhanh vào giỏ">
+
+        + Thêm
+
+    </button>
+
+</div>
                 </div>
             @empty
                 <div style="grid-column: 1 / -1; padding: 40px; text-align: center; color: #94a3b8; background: white; border-radius: 14px;">
@@ -252,6 +390,32 @@
                         <span>Số lượng món:</span>
                         <strong id="cartTotalQty" style="color: #0f172a;">0 món</strong>
                     </div>
+                    <div style="display: flex;
+            justify-content: space-between;
+            font-size: 13px;
+            margin-bottom: 8px;">
+
+    <span>Tạm tính:</span>
+    <strong id="cartSubtotal">0 đ</strong>
+
+</div>
+
+<div style="display: flex;
+            justify-content: space-between;
+            font-size: 13px;
+            color: #16a34a;
+            margin-bottom: 8px;">
+
+    <span>Khuyến mãi:</span>
+    <strong id="cartDiscount">0 đ</strong>
+
+</div>
+
+<div id="cartPromotionName"
+     style="color: #16a34a;
+            font-size: 12px;
+            margin-bottom: 8px;">
+</div>
                     <div style="display: flex; justify-content: space-between; align-items: baseline;">
                         <span style="font-size: 14px; font-weight: 800; color: #0f172a;">TỔNG THANH TOÁN:</span>
                         <strong id="cartTotalAmount" style="font-size: 20px; font-weight: 900; color: var(--coffee);">0 đ</strong>
@@ -475,6 +639,7 @@
     window.posTables = {{ Illuminate\Support\Js::from($tables) }};
     window.posEditing = {{ Illuminate\Support\Js::from($editing ? ['id'=>$editing->id,'table_id'=>$editing->table_id] : null) }};
     window.posStoreUrl = "{{ route('cashier.pos.store') }}";
+    window.posQuoteUrl = "{{ route('cashier.pos.quote') }}";
 </script>
 <script src="{{ asset('js/cashier-pos.js') }}?v={{ time() }}"></script>
 @endsection

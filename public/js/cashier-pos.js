@@ -8,7 +8,8 @@ const posStoreUrl = window.posStoreUrl || '/cashier/pos';
 let currentTableId = window.posEditing?.table_id ?? null; // null = mang đi; số = bàn
 let currentTableName = 'Mang đi';
 let cart = []; // Mảng item trong giỏ
-
+let cartQuote = null;
+let quoteVersion = 0;
 let customProduct = null;
 let customVariant = null;
 let customQuantity = 1;
@@ -285,7 +286,105 @@ function addCustomItemToCart() {
     closeModal('modalCustomize');
     renderCartUI();
 }
+async function refreshPromotionQuote() {
 
+    const version = ++quoteVersion;
+
+    cartQuote = null;
+
+    const subtotal = document.getElementById('cartSubtotal');
+    const discount = document.getElementById('cartDiscount');
+    const total = document.getElementById('cartTotalAmount');
+    const promotionName = document.getElementById('cartPromotionName');
+
+    const payBtn = document.getElementById('btnPayNow');
+    const saveBtn = document.getElementById('btnSendBarista');
+
+    payBtn.disabled = true;
+    saveBtn.disabled = true;
+
+    if (cart.length === 0) {
+
+        subtotal.textContent = '0 đ';
+        discount.textContent = '0 đ';
+        total.textContent = '0 đ';
+        promotionName.textContent = '';
+
+        return;
+    }
+
+    subtotal.textContent = 'Đang tính...';
+    discount.textContent = '—';
+    total.textContent = '—';
+    promotionName.textContent = '';
+
+    try {
+
+        const response = await fetch(window.posQuoteUrl, {
+            method: 'POST',
+
+            headers: {
+                'Content-Type': 'application/json',
+                'Accept': 'application/json',
+                'X-CSRF-TOKEN': document.querySelector(
+                    'meta[name="csrf-token"]'
+                ).content
+            },
+
+            body: JSON.stringify({
+                order_id: window.posEditing?.id ?? null,
+
+                items: cart.map(item => ({
+                    variant_id: item.variant_id,
+                    quantity: item.quantity,
+                    options: item.options || []
+                }))
+            })
+        });
+
+        const result = await response.json();
+
+        // Không sử dụng kết quả của giỏ hàng cũ.
+        if (version !== quoteVersion) return;
+
+        if (!response.ok) {
+            throw new Error(
+                result.message || 'Không thể tính khuyến mãi.'
+            );
+        }
+
+        cartQuote = result;
+
+        subtotal.textContent = formatMoney(result.subtotal);
+
+        discount.textContent =
+            Number(result.discount_amount) > 0
+                ? '-' + formatMoney(result.discount_amount)
+                : formatMoney(0);
+
+        total.textContent = formatMoney(result.total_amount);
+
+        promotionName.textContent = result.promotion_name
+            ? '✓ Tự động áp dụng: ' + result.promotion_name
+            : '';
+
+        if (window.posEditing) {
+            promotionName.textContent +=
+                ' · Tổng tiền bao gồm món đã lưu';
+        }
+
+        payBtn.disabled = Boolean(window.posEditing);
+        saveBtn.disabled = false;
+
+    } catch (error) {
+
+        if (version !== quoteVersion) return;
+
+        promotionName.textContent = error.message;
+        total.textContent = '—';
+
+    }
+}
 // 6. Cập nhật giao diện Giỏ hàng
 function renderCartUI() {
     const list = document.getElementById('posCartItemList');
@@ -304,7 +403,10 @@ function renderCartUI() {
         `;
         if (qtyElem) qtyElem.textContent = '0 món';
         if (amountElem) amountElem.textContent = '0 đ';
-        return;
+
+refreshPromotionQuote();
+
+return;
     }
 
     list.innerHTML = '';
@@ -357,8 +459,11 @@ function renderCartUI() {
         list.appendChild(itemElem);
     });
 
-    if (qtyElem) qtyElem.textContent = totalQty + ' món';
-    if (amountElem) amountElem.textContent = formatMoney(totalAmount);
+     if (qtyElem) {
+    qtyElem.textContent = totalQty + ' món';
+}
+
+refreshPromotionQuote();
 }
 
 function changeCartQty(index, delta) {
@@ -383,11 +488,17 @@ function clearCart() {
 }
 
 function getCartTotal() {
-    return cart.reduce((sum, it) => sum + (it.unit_price + it.options_total) * it.quantity, 0);
+
+    return Number(cartQuote?.total_amount ?? 0);
+
 }
 
 // 7. Mở Modal Thanh toán tại POS
 function openPaymentModal() {
+    if (!cartQuote) {
+    alert('Chưa tính được tổng thanh toán. Vui lòng thử lại.');
+    return;
+}
     if (cart.length === 0) {
         alert('Vui lòng chọn ít nhất 01 món vào giỏ hàng trước khi thanh toán.');
         return;
@@ -466,6 +577,10 @@ function calculateChange() {
 let submitting = false;
 let checkoutKey = (globalThis.crypto?.randomUUID?.() ?? 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,c=>{const r=Math.random()*16|0;return(c==='x'?r:(r&3|8)).toString(16)}));
 async function submitOrder(action, payMethod = null) {
+    if (!cartQuote) {
+    alert('Chưa tính được tổng thanh toán. Vui lòng thử lại.');
+    return;
+}
     if (submitting) return;
     if (cart.length === 0) {
         alert('Giỏ hàng đang trống!');
@@ -485,6 +600,7 @@ async function submitOrder(action, payMethod = null) {
     }
 
     const payload = {
+        expected_total: getCartTotal(),
         checkout_key: checkoutKey,
         order_id: window.posEditing?.id ?? null,
         order_type: currentTableId ? 'dine_in' : 'takeaway',

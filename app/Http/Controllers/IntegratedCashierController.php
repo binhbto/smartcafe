@@ -1,7 +1,7 @@
 <?php
 
 namespace App\Http\Controllers;
-
+use App\Services\PromotionService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -33,12 +33,185 @@ class IntegratedCashierController extends Controller
             $editing = DB::table('orders')->where('id',$request->integer('order_id'))->first();
             abort_unless($editing && in_array($editing->status,['pending','confirmed'],true) && in_array($editing->order_type,['dine_in','takeaway'],true),404);
         }
+        $promotionService = app(PromotionService::class);
+
+foreach ($products as $product) {
+
+    $variant = $product->variants->first();
+
+    $price = (float) $product->base_price
+        + (float) ($variant->extra_price ?? 0);
+
+    $product->promotion = $promotionService->calculate([
+        [
+            'product_id' => $product->id,
+            'quantity' => 1,
+            'line_total' => $price,
+        ],
+    ], false, null, 'product', true);
+}
         return view('cashier.pos',compact('categories','products','tables','recentOrders','editing'));
     }
+public function quote(
+    Request $request,
+    CashierController $cashier
+) {
+    $data = $request->validate([
+        'order_id' => 'nullable|integer|exists:orders,id',
+        'items' => 'required|array|min:1|max:50',
+        'items.*.variant_id' => 'required|integer',
+        'items.*.quantity' => 'required|integer|min:1|max:99',
+        'items.*.options' => 'nullable|array|max:20',
+        'items.*.options.*' => 'integer',
+    ]);
 
+    $catalog = $cashier->bootstrap()->getData(true);
+
+    $variants = collect($catalog['products'])
+        ->keyBy('variant_id');
+
+    $groups = collect($catalog['option_groups']);
+
+    $options = collect($catalog['option_values'])
+        ->keyBy('id');
+
+    $items = [];
+
+    // Nếu thêm món vào đơn cũ, tính trên toàn bộ đơn.
+    if (!empty($data['order_id'])) {
+
+        $order = DB::table('orders')
+            ->where('id', $data['order_id'])
+            ->first();
+
+        if (!$order || !in_array(
+            $order->status,
+            ['pending', 'confirmed']
+        ) || DB::table('payments')
+            ->where('order_id', $order->id)
+            ->where('status', 'completed')
+            ->exists()) {
+
+            throw ValidationException::withMessages([
+                'order' => 'Đơn không còn được chỉnh sửa.',
+            ]);
+        }
+
+        $items = DB::table('order_items as i')
+            ->leftJoin(
+                'product_variants as v',
+                'v.id',
+                '=',
+                'i.product_variant_id'
+            )
+            ->where('i.order_id', $order->id)
+            ->where('i.status', '!=', 'cancelled')
+            ->get([
+                'v.product_id',
+                'i.quantity',
+                'i.line_total',
+            ])
+            ->map(fn ($item) => (array) $item)
+            ->all();
+    }
+
+    foreach ($data['items'] as $item) {
+
+        $variant = $variants->get($item['variant_id']);
+
+        if (!$variant) {
+            throw ValidationException::withMessages([
+                'items' => 'Sản phẩm không còn khả dụng.',
+            ]);
+        }
+
+        $productGroups = $groups->where(
+            'product_id',
+            $variant['id']
+        );
+
+        $selectedIds = array_map(
+            'intval',
+            $item['options'] ?? []
+        );
+
+        if (count($selectedIds) !== count(array_unique($selectedIds))) {
+            throw ValidationException::withMessages([
+                'items' => 'Tùy chọn bị trùng.',
+            ]);
+        }
+
+        $optionsTotal = 0;
+        $selectedCounts = [];
+
+        foreach ($selectedIds as $optionId) {
+
+            $option = $options->get($optionId);
+
+            if (!$option || !$productGroups->contains(
+                'id',
+                $option['option_group_id']
+            )) {
+                throw ValidationException::withMessages([
+                    'items' => 'Tùy chọn không hợp lệ.',
+                ]);
+            }
+
+            $groupId = $option['option_group_id'];
+
+            $selectedCounts[$groupId] =
+                ($selectedCounts[$groupId] ?? 0) + 1;
+
+            $optionsTotal += (float) $option['extra_price'];
+        }
+
+        foreach ($productGroups as $group) {
+
+            $count = $selectedCounts[$group['id']] ?? 0;
+
+            $min = max(
+                (int) $group['min_select'],
+                (int) $group['is_required']
+            );
+
+            $max = $group['selection_type'] === 'single'
+                ? 1
+                : ($group['max_select'] ?? 999);
+
+            if ($count < $min || $count > $max) {
+                throw ValidationException::withMessages([
+                    'items' => 'Số tùy chọn không hợp lệ.',
+                ]);
+            }
+        }
+
+        $price = (float) $variant['base_price']
+            + (float) $variant['extra_price']
+            + $optionsTotal;
+
+        $items[] = [
+            'product_id' => $variant['id'],
+            'quantity' => $item['quantity'],
+            'line_total' => round(
+                $price * $item['quantity'],
+                2
+            ),
+        ];
+    }
+
+    $result = app(PromotionService::class)
+        ->calculate(
+            $items,
+            false,
+            $data['order_id'] ?? null
+        );
+
+    return response()->json($result);
+}
     public function store(Request $request, CashierController $cashier)
     {
         $data = $request->validate([
+            'expected_total' => 'required|numeric|gt:0',
             'action'=>'required|in:send_barista,pay_now',
             'checkout_key'=>'required|uuid',
             'order_id'=>'nullable|integer|exists:orders,id',
@@ -79,9 +252,21 @@ class IntegratedCashierController extends Controller
                 ],$data['items'])
             ]);
             $created = $cashier->addItems($request,$code)->getData(true);
+            if (abs(
+    (float) $created['total_amount']
+    - (float) $data['expected_total']
+) > 0.001) {
+
+    throw ValidationException::withMessages([
+        'items' => 'Giá hoặc khuyến mãi đã thay đổi. Vui lòng cập nhật lại giỏ hàng.',
+    ]);
+}
             $id = $created['order_id'];
             if ($editing) $this->audit($request,$id,'cashier_add_items',$code);
-            if (!$editing && $data['action'] === 'pay_now' && $data['payment_method'] === 'cash') {
+            if (!$editing &&
+    $data['action'] === 'pay_now' &&
+    $data['payment_method'] === 'cash' &&
+    empty($created['promotion_id'])) {
                 $request->merge(['amount'=>$created['total_amount'],'cash_received'=>$data['cash_received']??null]);
                 $cashier->cashPayment($request,$id);
                 $order = DB::table('orders')->where('id',$id)->first();
@@ -172,6 +357,7 @@ class IntegratedCashierController extends Controller
             if ($inserted !== 1) throw ValidationException::withMessages(['transfer_reference'=>'Không ghi được giao dịch (có thể bị trùng).']);
             DB::table('barista_order_state')->insertOrIgnore(['order_id'=>$id,'preparation_status'=>'queue','created_at'=>now(),'updated_at'=>now()]);
             DB::table('orders')->where('id',$id)->update(['status'=>'completed','completed_at'=>now(),'updated_at'=>now()]);
+            app(PromotionService::class)->confirm($id);
             $this->releaseTable($order);
             $this->audit($request,$id,'vietqr_manual_confirmation',$ref);
         },3);
@@ -193,6 +379,7 @@ class IntegratedCashierController extends Controller
             abort_unless($items->update(['status'=>'cancelled','updated_at'=>now()]) > 0,404);
             $remaining = DB::table('order_items')->where('order_id',$id)->where('status','!=','cancelled');
             if (!$remaining->exists()) {
+                app(PromotionService::class)->reverse($id);
                 DB::table('orders')->where('id',$id)->update(['status'=>'cancelled','subtotal'=>0,'discount_total'=>0,'total_amount'=>0,'cancelled_at'=>now(),'cancellation_reason'=>$data['reason'],'updated_at'=>now()]);
                 $this->releaseTable($order);
             } else {

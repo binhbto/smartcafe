@@ -1,7 +1,7 @@
 <?php
 
 namespace App\Http\Controllers;
-
+use App\Services\PromotionService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -11,7 +11,7 @@ class CashierController extends Controller
 {
     private const OPEN = ['pending', 'confirmed', 'preparing', 'ready'];
 
-    public function index() { return view('cashier.dashboard'); }
+    public function index() { return redirect()->route('cashier.pos'); }
 
     public function bootstrap()
     {
@@ -29,7 +29,11 @@ class CashierController extends Controller
 
     private function tablesPayload()
     {
-        $tables = DB::table('cafe_tables')->select('id','table_number','capacity','status')->orderBy('table_number')->get();
+        $tables = DB::table('cafe_tables')
+    ->where('status', '!=', 'inactive')
+    ->select('id', 'table_number', 'capacity', 'status')
+    ->orderBy('table_number')
+    ->get();
         $counts = DB::table('orders')->whereIn('status',self::OPEN)->whereNotNull('table_id')
             ->select('table_id')->selectRaw('COUNT(*) as open_count')->groupBy('table_id')->pluck('open_count','table_id');
         return $tables->map(function ($table) use ($counts) {
@@ -206,14 +210,26 @@ class CashierController extends Controller
                     ]);
                 }
             }
-            $subtotal = (float)DB::table('order_items')->where('order_id',$orderId)->where('status','!=','cancelled')->sum('line_total');
-            $discount = (float)DB::table('orders')->where('id',$orderId)->value('discount_total');
-            $total = max(0,round($subtotal-$discount,2));
-            $paid = (float)DB::table('payments')->where('order_id',$orderId)->where('status','completed')->sum('amount');
-            if ($total < $paid) throw ValidationException::withMessages(['items'=>'Tổng tiền thấp hơn số tiền đã thu.']);
-            DB::table('orders')->where('id',$orderId)->update(['subtotal'=>$subtotal,'total_amount'=>$total,'updated_at'=>now()]);
+            $promotion = app(PromotionService::class)
+    ->applyToOrder(
+        $orderId,
+        $request->user()?->id
+    );
+
+$subtotal = $promotion['subtotal'];
+$discount = $promotion['discount_amount'];
+$total = $promotion['total_amount'];
             if ($table) DB::table('cafe_tables')->where('id',$table->id)->update(['status'=>'occupied','updated_at'=>now()]);
-            return response()->json(['order_id'=>$orderId,'new_item_ids'=>$newIds,'total_amount'=>$total],201);
+            return response()->json([
+    'order_id' => $orderId,
+    'new_item_ids' => $newIds,
+    'subtotal' => $subtotal,
+    'discount_amount' => $discount,
+    'promotion_id' => $promotion['promotion_id'],
+    'promotion_name' => $promotion['promotion_name'],
+    'promotion_code' => $promotion['promotion_code'],
+    'total_amount' => $total,
+], 201);
         },3);
     }
 
@@ -326,6 +342,7 @@ class CashierController extends Controller
             ]);
             $remaining = ($due-$amount)/100;
             if ($remaining == 0) {
+                app(PromotionService::class)->confirm($orderId);
                 DB::table('barista_order_state')->insertOrIgnore(['order_id'=>$orderId,'preparation_status'=>'queue','created_at'=>now(),'updated_at'=>now()]);
                 DB::table('orders')->where('id',$orderId)->update(['status'=>'completed','completed_at'=>now(),'updated_at'=>now()]);
                 if ($order->table_id) {

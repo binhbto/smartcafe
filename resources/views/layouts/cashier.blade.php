@@ -10,7 +10,6 @@
 <a class="{{ request()->routeIs('cashier.pos')?'active':'' }}" href="{{ route('cashier.pos') }}">Bán hàng POS</a>
 <a class="{{ request()->routeIs('cashier.orders')?'active':'' }}" href="{{ route('cashier.orders') }}">Đơn hàng</a>
 <a class="{{ request()->routeIs('cashier.payment')?'active':'' }}" href="{{ route('cashier.payment') }}">Thanh toán</a>
-<a href="{{ route('cashier.dashboard') }}">Sơ đồ bàn / POS cũ</a>
 @can('access-admin')<a href="{{ route('admin.dashboard') }}">Quản trị</a>@endcan
 <span>{{ Auth::user()->name }}</span><form action="{{ route('logout') }}" method="POST">@csrf<button class="btn secondary" type="submit">Đăng xuất</button></form></header>
 <main class="cashier-main">

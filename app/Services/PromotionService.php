@@ -7,12 +7,12 @@ use Illuminate\Support\Facades\DB;
 class PromotionService
 {
     public function calculate(
-    array $items,
-    bool $lock = false,
-    ?int $excludeOrderId = null,
-    ?string $scope = null,
-    bool $previewProduct = false
-): array {
+        array $items,
+        bool $lock = false,
+        ?int $excludeOrderId = null,
+        ?string $scope = null,
+        bool $previewProduct = false
+    ): array {
         if ($lock && DB::transactionLevel() === 0) {
             throw new \LogicException(
                 'Phải tính khuyến mãi trong transaction.'
@@ -47,8 +47,8 @@ class PromotionService
             ->where('end_at', '>=', $now)
             ->orderBy('id');
         if ($scope !== null) {
-    $query->where('scope', $scope);
-}
+            $query->where('scope', $scope);
+        }
         if ($lock) {
             $query->lockForUpdate();
         }
@@ -58,10 +58,12 @@ class PromotionService
         foreach ($promotions as $promotion) {
 
             // Kiểm tra giá trị đơn hàng tối thiểu.
-            if (!$previewProduct &&
-    $subtotal < $promotion->min_order_amount) {
-    continue;
-}
+            if (
+                !$previewProduct &&
+                $subtotal < $promotion->min_order_amount
+            ) {
+                continue;
+            }
 
             // Kiểm tra khung giờ áp dụng.
             $time = $now->format('H:i:s');
@@ -77,7 +79,6 @@ class PromotionService
                 if (!$validTime) {
                     continue;
                 }
-
             } elseif (
                 ($start && $time < $start) ||
                 ($end && $time > $end)
@@ -135,12 +136,12 @@ class PromotionService
 
                 $productIds = $productQuery
                     ->pluck('product_id')
-                    ->map(fn ($id) => (int) $id)
+                    ->map(fn($id) => (int) $id)
                     ->toArray();
 
                 $eligibleItems = array_filter(
                     $items,
-                    fn ($item) => in_array(
+                    fn($item) => in_array(
                         (int) $item['product_id'],
                         $productIds,
                         true
@@ -164,7 +165,6 @@ class PromotionService
                 $discount = $eligibleAmount
                     * min(100, max(0, $promotion->discount_value))
                     / 100;
-
             }
 
             // Giảm số tiền cố định.
@@ -180,7 +180,6 @@ class PromotionService
                                 * $item['quantity']
                         );
                     }
-
                 } else {
 
                     $discount = $promotion->discount_value;
@@ -229,153 +228,152 @@ class PromotionService
         return $result;
     }
     public function applyToOrder(
-    int $orderId,
-    ?int $userId = null,
-    ?array $trustedItems = null
-): array {
-    if (DB::transactionLevel() === 0) {
-        throw new \LogicException(
-            'Phải áp dụng khuyến mãi trong transaction.'
+        int $orderId,
+        ?int $userId = null,
+        ?array $trustedItems = null
+    ): array {
+        if (DB::transactionLevel() === 0) {
+            throw new \LogicException(
+                'Phải áp dụng khuyến mãi trong transaction.'
+            );
+        }
+
+        $order = DB::table('orders')
+            ->where('id', $orderId)
+            ->lockForUpdate()
+            ->first();
+
+        if (!$order || !in_array(
+            $order->status,
+            ['pending', 'confirmed'],
+            true
+        )) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'order' => 'Đơn hàng không còn được chỉnh sửa.',
+            ]);
+        }
+
+        // Không tự tính lại khuyến mãi cho đơn đã thu tiền.
+        $payment = DB::table('payments')
+            ->where('order_id', $orderId)
+            ->where('status', 'completed')
+            ->lockForUpdate()
+            ->first();
+
+        if ($payment) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'order' => 'Đơn đã thanh toán, không thể tính lại khuyến mãi.',
+            ]);
+        }
+
+        $existingDiscounts = DB::table('order_discounts')
+            ->where('order_id', $orderId)
+            ->whereIn('status', ['reserved', 'applied'])
+            ->lockForUpdate()
+            ->get();
+
+        // Bảo vệ các khoản giảm giá từ dữ liệu cũ.
+        if (
+            $existingDiscounts->contains('status', 'applied') ||
+            (
+                (float) $order->discount_total > 0 &&
+                $existingDiscounts->isEmpty()
+            )
+        ) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'order' => 'Đơn có giảm giá cũ, không thể tự tính lại.',
+            ]);
+        }
+
+        // Lấy giá và sản phẩm từ CSDL.
+        $items = DB::table('order_items as i')
+            ->leftJoin(
+                'product_variants as v',
+                'v.id',
+                '=',
+                'i.product_variant_id'
+            )
+            ->where('i.order_id', $orderId)
+            ->where('i.status', '!=', 'cancelled')
+            ->select(
+                'v.product_id',
+                'i.quantity',
+                'i.line_total',
+                'i.discount_amount'
+            )
+            ->lockForUpdate()
+            ->get();
+
+        if ($items->contains(
+            fn($item) => (float) $item->discount_amount > 0
+        )) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'order' => 'Đơn có giảm giá riêng từng món từ dữ liệu cũ.',
+            ]);
+        }
+
+        // Tìm chương trình khuyến mãi phù hợp nhất.
+        $result = $this->calculate(
+            $trustedItems ?? $items->map(fn($item) => (array) $item)->all(),
+            true,
+            $orderId
         );
+
+        // Hủy lượt giữ chỗ cũ trước khi ghi nhận mức giảm mới.
+        $this->reverse($orderId);
+
+        // Lưu khuyến mãi mới.
+        if ($result['promotion_id'] !== null) {
+
+            DB::table('order_discounts')->insert([
+                'order_id' => $orderId,
+                'promotion_id' => $result['promotion_id'],
+                'promotion_name' => $result['promotion_name'],
+                'promotion_code' => $result['promotion_code'],
+                'discount_amount' => $result['discount_amount'],
+                'status' => 'reserved',
+                'applied_by' => $userId,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        }
+
+        // Cập nhật tổng tiền đơn hàng.
+        DB::table('orders')
+            ->where('id', $orderId)
+            ->update([
+                'subtotal' => $result['subtotal'],
+                'discount_total' => $result['discount_amount'],
+                'total_amount' => $result['total_amount'],
+                'updated_at' => now(),
+            ]);
+
+        return $result;
     }
 
-    $order = DB::table('orders')
-        ->where('id', $orderId)
-        ->lockForUpdate()
-        ->first();
 
-    if (!$order || !in_array(
-        $order->status,
-        ['pending', 'confirmed'],
-        true
-    )) {
-        throw \Illuminate\Validation\ValidationException::withMessages([
-            'order' => 'Đơn hàng không còn được chỉnh sửa.',
-        ]);
+    public function confirm(int $orderId): void
+    {
+        DB::table('order_discounts')
+            ->where('order_id', $orderId)
+            ->where('status', 'reserved')
+            ->update([
+                'status' => 'applied',
+                'applied_at' => now(),
+                'updated_at' => now(),
+            ]);
     }
 
-    // Không tự tính lại khuyến mãi cho đơn đã thu tiền.
-    $payment = DB::table('payments')
-        ->where('order_id', $orderId)
-        ->where('status', 'completed')
-        ->lockForUpdate()
-        ->first();
 
-    if ($payment) {
-        throw \Illuminate\Validation\ValidationException::withMessages([
-            'order' => 'Đơn đã thanh toán, không thể tính lại khuyến mãi.',
-        ]);
+    public function reverse(int $orderId): void
+    {
+        DB::table('order_discounts')
+            ->where('order_id', $orderId)
+            ->where('status', 'reserved')
+            ->update([
+                'status' => 'reversed',
+                'reversed_at' => now(),
+                'updated_at' => now(),
+            ]);
     }
-
-    $existingDiscounts = DB::table('order_discounts')
-        ->where('order_id', $orderId)
-        ->whereIn('status', ['reserved', 'applied'])
-        ->lockForUpdate()
-        ->get();
-
-    // Bảo vệ các khoản giảm giá từ dữ liệu cũ.
-    if (
-        $existingDiscounts->contains('status', 'applied') ||
-        (
-            (float) $order->discount_total > 0 &&
-            $existingDiscounts->isEmpty()
-        )
-    ) {
-        throw \Illuminate\Validation\ValidationException::withMessages([
-            'order' => 'Đơn có giảm giá cũ, không thể tự tính lại.',
-        ]);
-    }
-
-    // Lấy giá và sản phẩm từ CSDL.
-    $items = DB::table('order_items as i')
-        ->leftJoin(
-            'product_variants as v',
-            'v.id',
-            '=',
-            'i.product_variant_id'
-        )
-        ->where('i.order_id', $orderId)
-        ->where('i.status', '!=', 'cancelled')
-        ->select(
-            'v.product_id',
-            'i.quantity',
-            'i.line_total',
-            'i.discount_amount'
-        )
-        ->lockForUpdate()
-        ->get();
-
-    if ($items->contains(
-        fn ($item) => (float) $item->discount_amount > 0
-    )) {
-        throw \Illuminate\Validation\ValidationException::withMessages([
-            'order' => 'Đơn có giảm giá riêng từng món từ dữ liệu cũ.',
-        ]);
-    }
-
-    // Tìm chương trình khuyến mãi phù hợp nhất.
-   $result = $this->calculate(
-    $trustedItems ?? $items->map(fn ($item) => (array) $item)->all(),
-    true,
-    $orderId
-);
-
-    // Hủy lượt giữ chỗ cũ trước khi ghi nhận mức giảm mới.
-    $this->reverse($orderId);
-
-    // Lưu khuyến mãi mới.
-    if ($result['promotion_id'] !== null) {
-
-        DB::table('order_discounts')->insert([
-            'order_id' => $orderId,
-            'promotion_id' => $result['promotion_id'],
-            'promotion_name' => $result['promotion_name'],
-            'promotion_code' => $result['promotion_code'],
-            'discount_amount' => $result['discount_amount'],
-            'status' => 'reserved',
-            'applied_by' => $userId,
-            'created_at' => now(),
-            'updated_at' => now(),
-        ]);
-    }
-
-    // Cập nhật tổng tiền đơn hàng.
-    DB::table('orders')
-        ->where('id', $orderId)
-        ->update([
-            'subtotal' => $result['subtotal'],
-            'discount_total' => $result['discount_amount'],
-            'total_amount' => $result['total_amount'],
-            'updated_at' => now(),
-        ]);
-
-    return $result;
 }
-
-
-public function confirm(int $orderId): void
-{
-    DB::table('order_discounts')
-        ->where('order_id', $orderId)
-        ->where('status', 'reserved')
-        ->update([
-            'status' => 'applied',
-            'applied_at' => now(),
-            'updated_at' => now(),
-        ]);
-}
-
-
-public function reverse(int $orderId): void
-{
-    DB::table('order_discounts')
-        ->where('order_id', $orderId)
-        ->where('status', 'reserved')
-        ->update([
-            'status' => 'reversed',
-            'reversed_at' => now(),
-            'updated_at' => now(),
-        ]);
-}
-}
-

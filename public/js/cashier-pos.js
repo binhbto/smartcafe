@@ -494,6 +494,49 @@ function getCartTotal() {
 }
 
 // 7. Mở Modal Thanh toán tại POS
+let posQrEnabled = false;
+
+async function syncPaymentSettings() {
+
+    const qrButton = document.getElementById('tabPayQR');
+
+    posQrEnabled = false;
+    qrButton.style.display = 'none';
+
+    switchPayTab('cash');
+
+    try {
+
+        const response = await fetch(
+            window.posPaymentSettingsUrl,
+            {
+                headers: {
+                    'Accept': 'application/json'
+                },
+                cache: 'no-store'
+            }
+        );
+
+        if (!response.ok) {
+            throw new Error('Không tải được cấu hình thanh toán.');
+        }
+
+        const data = await response.json();
+
+        posQrEnabled = data.qr_enabled === true;
+
+    } catch (error) {
+
+        posQrEnabled = false;
+
+        console.warn(error.message);
+
+    }
+
+    qrButton.style.display = posQrEnabled
+        ? 'block'
+        : 'none';
+}
 function openPaymentModal() {
     if (!cartQuote) {
     alert('Chưa tính được tổng thanh toán. Vui lòng thử lại.');
@@ -529,14 +572,15 @@ function openPaymentModal() {
     });
 
     calculateChange();
-
-
-
-    switchPayTab('cash');
-    openModal('modalPayment');
+switchPayTab('cash');
+openModal('modalPayment');
+syncPaymentSettings();
 }
 
 function switchPayTab(method) {
+    if (method === 'vietqr' && !posQrEnabled) {
+    method = 'cash';
+}
     const btnCash = document.getElementById('tabPayCash');
     const btnQR = document.getElementById('tabPayQR');
     const boxCash = document.getElementById('payContentCash');

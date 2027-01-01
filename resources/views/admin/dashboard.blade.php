@@ -1384,7 +1384,7 @@
 
                             <input type="password"
                                 name="current_password"
-                                autocomplete="current-password"
+                                autocomplete="off"
                                 required
                                 class="w-full border border-slate-200
                                        rounded-xl px-4 py-3 text-sm">
@@ -1670,164 +1670,83 @@
 
 </div>
 <div id="management-payment"
-    class="management-panel hidden">
+    class="management-panel hidden space-y-5">
 
-    <div class="bg-white rounded-2xl border border-slate-200
-                shadow-sm p-6">
+    <!-- Trạng thái kết nối tự động -->
+    <div class="flex flex-wrap items-center
+        justify-between gap-3 p-4 rounded-xl
+        bg-amber-50 border border-amber-200">
 
-        <!-- Tiêu đề -->
-        <div class="flex items-center gap-3 mb-6">
+        <div class="flex items-center gap-3">
 
-            <div class="w-11 h-11 rounded-xl bg-indigo-50
-                        text-indigo-600 flex items-center justify-center">
-
-                <i data-lucide="landmark" class="w-6 h-6"></i>
-
-            </div>
+            <i data-lucide="plug"
+                class="w-6 h-6 text-amber-600">
+            </i>
 
             <div>
-                <h3 class="font-bold text-lg text-slate-900">
-                    Cấu hình thanh toán VietQR
-                </h3>
+                <h4 class="font-semibold text-sm text-slate-900">
+                    Kết nối thanh toán tự động
+                </h4>
 
-                <p class="text-sm text-slate-500">
-                    Thiết lập tài khoản ngân hàng nhận thanh toán
+                <p class="text-xs text-slate-500 mt-1">
+                    Chưa tích hợp dịch vụ xác minh giao dịch ngân hàng.
                 </p>
             </div>
 
         </div>
 
-        <form id="payment-settings-form"
-            onsubmit="savePaymentSettings(event)"
-            novalidate
-            class="space-y-5">
+        <span id="payment-connection-status"
+            class="px-3 py-1.5 rounded-full bg-amber-100
+            text-amber-700 text-xs font-semibold">
 
-            <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
+            Chưa kết nối
 
-                <!-- Tên ngân hàng -->
-
-                <div>
-
-                    <label class="block text-sm font-semibold mb-2">
-                        Mã BIN ngân hàng
-                    </label>
-
-                    <select name="bank_bin" id="payment-bank_bin">
-
-    <option value="">Chọn ngân hàng</option>
-
-    <option value="970422">MB Bank</option>
-
-    <option value="970436">Vietcombank</option>
-
-    <option value="970415">VietinBank</option>
-
-    <option value="970418">BIDV</option>
-
-    <option value="970405">Agribank</option>
-
-</select>
-
-                </div>
-
-                <!-- Số tài khoản -->
-                <div>
-
-                    <label class="block text-sm font-semibold mb-2">
-                        Số tài khoản
-                    </label>
-
-                    <input type="text"
-                        id="payment-account_number"
-                        name="account_number"
-                        placeholder="Nhập số tài khoản"
-                        inputmode="numeric"
-                        maxlength="30"
-                        required
-                        class="w-full border border-slate-200
-                               rounded-xl px-4 py-3 text-sm
-                               focus:outline-none focus:border-indigo-500">
-
-                    <p data-payment-error="account_number"
-                        class="text-xs text-rose-600 mt-1 hidden">
-                    </p>
-
-                </div>
-
-                <!-- Chủ tài khoản -->
-                <div>
-
-                    <label class="block text-sm font-semibold mb-2">
-                        Tên chủ tài khoản
-                    </label>
-
-                    <input type="text"
-                        id="payment-account_name"
-                        name="account_name"
-                        placeholder="Nhập tên chủ tài khoản"
-                        maxlength="150"
-                        required
-                        class="w-full border border-slate-200
-                               rounded-xl px-4 py-3 text-sm uppercase
-                               focus:outline-none focus:border-indigo-500">
-
-                    <p data-payment-error="account_name"
-                        class="text-xs text-rose-600 mt-1 hidden">
-                    </p>
-
-                </div>
-
-            </div>
-
-            <!-- Xác nhận mật khẩu -->
-            <div class="border-t border-slate-100 pt-5">
-
-                <label class="block text-sm font-semibold mb-2">
-                    Xác nhận mật khẩu Admin
-                </label>
-
-                <input type="password"
-                    id="payment-current_password"
-                    name="current_password"
-                    autocomplete="current-password"
-                    placeholder="Nhập mật khẩu hiện tại"
-                    required
-                    class="w-full border border-slate-200
-                           rounded-xl px-4 py-3 text-sm
-                           focus:outline-none focus:border-indigo-500">
-
-                <p data-payment-error="current_password"
-                    class="text-xs text-rose-600 mt-1 hidden">
-                </p>
-
-            </div>
-
-            <p id="payment-settings-error"
-                class="text-sm text-rose-600 hidden">
-            </p>
-
-            <div class="flex justify-end pt-4
-                        border-t border-slate-100">
-
-                <button type="submit"
-                    class="flex items-center gap-2
-                           bg-indigo-600 hover:bg-indigo-700
-                           text-white rounded-xl px-5 py-3
-                           text-sm font-semibold">
-
-                    <i data-lucide="save" class="w-4 h-4"></i>
-
-                    Lưu cấu hình thanh toán
-
-                </button>
-
-            </div>
-
-        </form>
+        </span>
 
     </div>
 
-</div>
+    <!-- Danh sách tài khoản -->
+    <div class="bg-white rounded-2xl border
+        border-slate-200 shadow-sm p-6">
+
+        <div class="flex flex-wrap items-center
+            justify-between gap-4 mb-5">
+
+            <div>
+                <h3 class="font-bold text-lg text-slate-900">
+                    Tài khoản ngân hàng
+                </h3>
+
+                <p class="text-sm text-slate-500 mt-1">
+                    Tổng số tài khoản:
+                    <span id="payment-account-count">0</span>
+                </p>
+            </div>
+
+            <button type="button"
+                onclick="openPaymentAccount()"
+                class="flex items-center gap-2 px-4 py-2.5
+                rounded-xl bg-indigo-600 hover:bg-indigo-700
+                text-white text-sm font-semibold">
+
+                <i data-lucide="plus" class="w-4 h-4"></i>
+
+                Thêm tài khoản
+
+            </button>
+
+        </div>
+
+        <div id="payment-overview-status"
+            class="text-sm font-medium text-slate-500 mb-5">
+            Đang tải cấu hình...
+        </div>
+
+        <div id="payment-account-list"
+            class="grid grid-cols-1 xl:grid-cols-2 gap-4">
+
+        </div>
+
 </section>
             </main>
         </div>
@@ -2086,6 +2005,177 @@
             </div>
         </div>
     </div>
+    <div id="modal-payment-account"
+    class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm
+    z-50 hidden items-center justify-center p-4">
+
+    <div class="bg-white rounded-2xl p-6
+        w-full max-w-lg shadow-xl">
+
+        <div class="flex items-center justify-between mb-5">
+
+            <h3 id="payment-modal-title"
+                class="font-bold text-lg text-slate-900">
+
+                Thêm tài khoản ngân hàng
+
+            </h3>
+
+            <button type="button"
+                onclick="closePaymentModal()"
+                class="text-slate-400 hover:text-slate-700">
+
+                <i data-lucide="x" class="w-5 h-5"></i>
+
+            </button>
+
+        </div>
+
+        <form id="payment-settings-form"
+            onsubmit="savePaymentSettings(event)"
+            novalidate
+            class="space-y-4">
+
+            <input type="hidden" id="payment-id">
+
+            <input type="hidden" id="payment-action" value="save">
+
+            <input type="hidden" id="payment-target-enabled">
+
+            <p id="payment-action-description"
+                class="text-sm text-slate-600 hidden">
+            </p>
+
+            <div id="payment-account-fields" class="space-y-4">
+
+                <!-- Ngân hàng -->
+                <div>
+
+                    <label class="block text-sm font-semibold mb-2">
+                        Ngân hàng
+                    </label>
+
+                    <select id="payment-bank_bin"
+                        name="bank_bin"
+                        class="w-full border border-slate-200
+                        rounded-xl px-4 py-3 text-sm">
+
+                        <option value="">-- Chọn ngân hàng --</option>
+
+                        @foreach(config('vietqr.banks', []) as $bin => $name)
+
+                            <option value="{{ $bin }}">
+                                {{ $name }}
+                            </option>
+
+                        @endforeach
+
+                    </select>
+
+                    <p data-payment-error="bank_bin"
+                        class="text-xs text-rose-600 mt-1 hidden">
+                    </p>
+
+                </div>
+
+                <!-- Số tài khoản -->
+                <div>
+
+                    <label class="block text-sm font-semibold mb-2">
+                        Số tài khoản
+                    </label>
+
+                    <input type="text"
+                        id="payment-account_number"
+                        name="account_number"
+                        inputmode="numeric"
+                        maxlength="30"
+                        placeholder="Nhập số tài khoản"
+                        class="w-full border border-slate-200
+                        rounded-xl px-4 py-3 text-sm">
+
+                    <p data-payment-error="account_number"
+                        class="text-xs text-rose-600 mt-1 hidden">
+                    </p>
+
+                </div>
+
+                <!-- Tên chủ tài khoản -->
+                <div>
+
+                    <label class="block text-sm font-semibold mb-2">
+                        Tên chủ tài khoản
+                    </label>
+
+                    <input type="text"
+                        id="payment-account_name"
+                        name="account_name"
+                        maxlength="150"
+                        placeholder="Nhập tên chủ tài khoản"
+                        class="w-full border border-slate-200
+                        rounded-xl px-4 py-3 text-sm uppercase">
+
+                    <p data-payment-error="account_name"
+                        class="text-xs text-rose-600 mt-1 hidden">
+                    </p>
+
+                </div>
+
+            </div>
+
+            <!-- Xác nhận mật khẩu Admin -->
+            <div>
+
+                <label class="block text-sm font-semibold mb-2">
+                    Mật khẩu Admin
+                </label>
+
+                <input type="password"
+                    id="payment-current_password"
+                    name="current_password"
+                    autocomplete="current-password"
+                    placeholder="Nhập mật khẩu hiện tại"
+                    class="w-full border border-slate-200
+                    rounded-xl px-4 py-3 text-sm">
+
+                <p data-payment-error="current_password"
+                    class="text-xs text-rose-600 mt-1 hidden">
+                </p>
+
+            </div>
+
+            <p id="payment-settings-error"
+                class="text-sm text-rose-600 hidden">
+            </p>
+
+            <div class="flex justify-end gap-3 pt-4
+                border-t border-slate-100">
+
+                <button type="button"
+                    onclick="closePaymentModal()"
+                    class="px-4 py-2.5 border rounded-xl text-sm">
+
+                    Hủy
+
+                </button>
+
+                <button type="submit"
+                    id="payment-submit-btn"
+                    class="px-5 py-2.5 rounded-xl bg-indigo-600
+                    hover:bg-indigo-700 text-white
+                    text-sm font-semibold">
+
+                    Lưu tài khoản
+
+                </button>
+
+            </div>
+
+        </form>
+
+    </div>
+
+</div>
     <div id="modal-cafe-table-qr"
     class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm
     z-50 hidden items-center justify-center p-4">
@@ -7024,11 +7114,478 @@ function switchManagementTab(tab) {
     if (tab === 'tables') {
         loadCafeTables();
     }
+    if (tab === 'payment') {
+    loadPaymentSettings();
+}
+    lucide.createIcons();
+}
+
+let paymentAccountList = [];
+
+
+async function loadPaymentSettings() {
+
+    try {
+
+        const data = await api('/management/payment');
+
+        paymentAccountList = data.settings || [];
+
+        document.getElementById('payment-account-count')
+            .textContent = paymentAccountList.length;
+
+        const status = document.getElementById(
+            'payment-overview-status'
+        );
+
+        const enabled = data.qr_enabled === true
+            || Number(data.qr_enabled) === 1;
+
+        status.textContent = enabled
+
+            ? 'Đang sử dụng: ' + data.active.bank_name
+
+            : 'Thanh toán QR hiện không khả dụng.';
+
+        status.className = enabled
+
+            ? 'text-sm font-semibold text-emerald-600 mb-5'
+
+            : 'text-sm font-medium text-slate-500 mb-5';
+
+        renderPaymentAccounts();
+
+    } catch (e) {
+
+        document.getElementById('payment-overview-status')
+            .textContent = 'Không tải được dữ liệu cấu hình.';
+
+        showToast(e.message, 'warning');
+
+    }
+}
+function renderPaymentAccounts() {
+
+    const container = document.getElementById(
+        'payment-account-list'
+    );
+
+    if (!paymentAccountList.length) {
+
+        container.innerHTML = `
+            <div class="col-span-full py-10 text-center
+                        text-sm text-slate-500">
+
+                Chưa có tài khoản ngân hàng nào.
+
+            </div>
+        `;
+
+        return;
+    }
+
+    container.innerHTML = paymentAccountList.map(item => {
+
+        const enabled = Number(item.qr_enabled) === 1;
+        const id = Number(item.id);
+
+        return `
+            <div class="rounded-2xl border p-5
+                ${enabled
+                    ? 'border-emerald-300 bg-emerald-50/40'
+                    : 'border-slate-200 bg-white'}">
+
+                <div class="flex items-center justify-between gap-3">
+
+                    <div class="flex items-center gap-3">
+
+                        <div class="w-11 h-11 rounded-xl
+                            bg-indigo-100 text-indigo-600
+                            flex items-center justify-center">
+
+                            <i data-lucide="landmark"
+                                class="w-5 h-5"></i>
+
+                        </div>
+
+                        <div>
+                            <h4 class="font-bold text-slate-900">
+                                ${esc(item.bank_name)}
+                            </h4>
+
+                            <p class="text-xs text-slate-500 mt-1">
+                                BIN: ${esc(item.bank_bin)}
+                            </p>
+                        </div>
+
+                    </div>
+
+                    <span class="px-3 py-1 rounded-full
+                        text-xs font-semibold
+                        ${enabled
+                            ? 'bg-emerald-100 text-emerald-700'
+                            : 'bg-slate-100 text-slate-500'}">
+
+                        ${enabled ? 'Đang sử dụng' : 'Đã tắt'}
+
+                    </span>
+
+                </div>
+
+                <div class="space-y-3 mt-5">
+
+                    <div>
+                        <p class="text-xs text-slate-500">
+                            Số tài khoản
+                        </p>
+
+                        <p class="text-lg font-bold text-slate-900">
+                            ${esc(item.account_number)}
+                        </p>
+                    </div>
+
+                    <div>
+                        <p class="text-xs text-slate-500">
+                            Chủ tài khoản
+                        </p>
+
+                        <p class="text-sm font-semibold uppercase">
+                            ${esc(item.account_name)}
+                        </p>
+                    </div>
+
+                </div>
+
+                <div class="flex flex-wrap items-center gap-2
+                    mt-5 pt-4 border-t border-slate-200">
+
+                    <button type="button"
+                        onclick="openPaymentAccount(${id}, 'toggle')"
+                        class="px-3 py-2 rounded-lg
+                        text-xs font-semibold
+                        ${enabled
+                            ? 'bg-slate-200 text-slate-700'
+                            : 'bg-emerald-100 text-emerald-700'}">
+
+                        ${enabled ? 'Tắt thanh toán QR' : 'Bật thanh toán QR'}
+
+                    </button>
+
+                    <button type="button"
+                        onclick="openPaymentAccount(${id}, 'save')"
+                        class="px-3 py-2 rounded-lg bg-indigo-50
+                        text-indigo-700 text-xs font-semibold">
+
+                        Chỉnh sửa
+
+                    </button>
+
+                    <button type="button"
+                        onclick="openPaymentAccount(${id}, 'delete')"
+                        ${enabled ? 'disabled' : ''}
+                        class="px-3 py-2 rounded-lg bg-rose-50
+                        text-rose-700 text-xs font-semibold
+                        disabled:opacity-40 disabled:cursor-not-allowed">
+
+                        Xóa
+
+                    </button>
+
+                </div>
+
+            </div>
+        `;
+
+    }).join('');
 
     lucide.createIcons();
 }
+function openPaymentAccount(id = null, action = 'save') {
+
+    const item = paymentAccountList.find(
+        x => x.id == id
+    );
+
+    if (id !== null && !item) return;
+
+    document.getElementById('payment-id').value =
+        item?.id || '';
+
+    document.getElementById('payment-action').value =
+        action;
+
+    document.getElementById('payment-bank_bin').value =
+        item?.bank_bin || '';
+
+    document.getElementById('payment-account_number').value =
+        item?.account_number || '';
+
+    document.getElementById('payment-account_name').value =
+        item?.account_name || '';
+
+    document.getElementById('payment-current_password').value =
+        '';
+
+    const form = document.getElementById(
+        'payment-settings-form'
+    );
+
+    form.querySelectorAll('[data-payment-error]')
+        .forEach(el => {
+
+            el.textContent = '';
+
+            el.classList.add('hidden');
+
+        });
+
+    document.getElementById('payment-settings-error')
+        .classList.add('hidden');
+
+    const title = document.getElementById(
+        'payment-modal-title'
+    );
+
+    const description = document.getElementById(
+        'payment-action-description'
+    );
+
+    const fields = document.getElementById(
+        'payment-account-fields'
+    );
+
+    const button = document.getElementById(
+        'payment-submit-btn'
+    );
+
+    button.disabled = false;
+
+    fields.classList.toggle('hidden', action !== 'save');
+
+    description.classList.toggle('hidden', action === 'save');
+
+    if (action === 'save') {
+
+        title.textContent = item
+
+            ? 'Chỉnh sửa tài khoản'
+
+            : 'Thêm tài khoản ngân hàng';
+
+        button.textContent = 'Lưu tài khoản';
+
+    }
+
+    if (action === 'toggle') {
+
+        const target = Number(item.qr_enabled) !== 1;
+
+        document.getElementById(
+            'payment-target-enabled'
+        ).value = target ? 1 : 0;
+
+        title.textContent = target
+
+            ? 'Bật thanh toán QR'
+
+            : 'Tắt thanh toán QR';
+
+        description.textContent = target
+
+            ? 'Sử dụng ' + item.bank_name +
+              ' để nhận thanh toán. Tài khoản đang bật trước đó sẽ tự động tắt.'
+
+            : 'Ngừng tạo yêu cầu thanh toán QR mới qua ' +
+              item.bank_name + '.';
+
+        button.textContent = 'Xác nhận';
+
+    }
+
+    if (action === 'delete') {
+
+        title.textContent = 'Xóa tài khoản ngân hàng';
+
+        description.textContent =
+            'Bạn có muốn xóa tài khoản của ' +
+            item.bank_name + ' khỏi danh sách không?';
+
+        button.textContent = 'Xác nhận xóa';
+
+    }
+
+    openModal('modal-payment-account');
+
+    lucide.createIcons();
+}
+function closePaymentModal() {
+
+    document.getElementById(
+        'payment-current_password'
+    ).value = '';
+
+    closeModal('modal-payment-account');
+}
+async function savePaymentSettings(event) {
+
+    event.preventDefault();
+
+    const form = event.target;
+
+    const id = document.getElementById('payment-id').value;
+
+    const action = document.getElementById('payment-action').value;
+
+    const button = document.getElementById('payment-submit-btn');
+
+    const password = document.getElementById(
+        'payment-current_password'
+    ).value;
+
+    const generalError = document.getElementById(
+        'payment-settings-error'
+    );
+
+    generalError.textContent = '';
+
+    generalError.classList.add('hidden');
+
+    form.querySelectorAll('[data-payment-error]')
+        .forEach(el => {
+
+            el.textContent = '';
+
+            el.classList.add('hidden');
+
+        });
+
+    button.disabled = true;
+
+    try {
+
+        let result;
+
+        // Thêm hoặc sửa
+        if (action === 'save') {
+
+            result = await api('/management/payment', 'POST', {
+
+                id: id ? Number(id) : null,
+
+                bank_bin: document.getElementById(
+                    'payment-bank_bin'
+                ).value,
+
+                account_number: document.getElementById(
+                    'payment-account_number'
+                ).value.trim(),
+
+                account_name: document.getElementById(
+                    'payment-account_name'
+                ).value.trim(),
+
+                current_password: password
+
+            });
+
+        }
+
+        // Bật hoặc tắt
+        else if (action === 'toggle') {
+
+            result = await api(
+
+                '/management/payment/' + id + '/toggle',
+
+                'PATCH',
+
+                {
+
+                    qr_enabled: Number(
+                        document.getElementById(
+                            'payment-target-enabled'
+                        ).value
+                    ),
+
+                    current_password: password
+
+                }
+
+            );
+
+        }
+
+        // Xóa
+        else if (action === 'delete') {
+
+            result = await api(
+
+                '/management/payment/' + id,
+
+                'DELETE',
+
+                {
+                    current_password: password
+                }
+
+            );
+
+        }
+
+        closePaymentModal();
+
+        await loadPaymentSettings();
+
+        showToast(result.message, 'success');
+
+    } catch (e) {
+
+        let displayed = false;
+
+        form.querySelectorAll('[data-payment-error]')
+            .forEach(el => {
+
+                const field = el.dataset.paymentError;
+
+                const messages = e.errors?.[field];
+
+                if (messages?.length) {
+
+                    el.textContent = messages[0];
+
+                    el.classList.remove('hidden');
+
+                    displayed = true;
+
+                }
+
+            });
+
+        if (!displayed) {
+
+            generalError.textContent = e.message;
+
+            generalError.classList.remove('hidden');
+
+        }
+
+    } finally {
+
+        button.disabled = false;
+
+    }
+}
 window.addEventListener('DOMContentLoaded', () => {
     loadCafeTables();
+});
+window.addEventListener('DOMContentLoaded', () => {
+
+    if (document.getElementById('payment-settings-form')) {
+
+        loadPaymentSettings();
+
+    }
+
 });
     </script>
 </body>

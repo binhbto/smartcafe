@@ -7,18 +7,33 @@ use Illuminate\Http\Request;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
-        web: __DIR__.'/../routes/web.php',
-        commands: __DIR__.'/../routes/console.php',
+        web: __DIR__ . '/../routes/web.php',
+        commands: __DIR__ . '/../routes/console.php',
         health: '/up',
     )
+
     ->withMiddleware(function (Middleware $middleware): void {
+
+        // Cấu hình Proxy
         $middleware->trustProxies(
-    at: ['127.0.0.1', '::1'],
-    headers: \Illuminate\Http\Request::HEADER_X_FORWARDED_PROTO
-);
+            at: ['127.0.0.1', '::1'],
+            headers: Request::HEADER_X_FORWARDED_PROTO
+        );
+
+        // Ngoại lệ CSRF cho SePay Webhook
+        $middleware->preventRequestForgery(except: [
+            'webhooks/sepay/test',
+            'webhooks/sepay',
+        ]);
+
     })
+
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->shouldRenderJsonWhen(
-            fn (Request $request) => $request->is('api/*') || $request->expectsJson(),
+            fn(Request $request) =>
+                $request->is('api/*') ||
+                $request->expectsJson(),
         );
-    })->create();
+    })
+
+    ->create();

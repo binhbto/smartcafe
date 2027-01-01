@@ -5,6 +5,9 @@ use App\Services\PromotionService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
+use App\Services\VietQrPaymentService;
+use App\Services\VietQrSettings;
+use App\Services\PaymentService;
 
 class IntegratedCashierController extends Controller
 {
@@ -241,6 +244,16 @@ public function quote(
                     throw ValidationException::withMessages(['order_id'=>'Chỉ thêm món cho đơn chưa thanh toán và chưa pha chế.']);
                 }
             }
+            if (
+    $data['action'] === 'pay_now'
+    && ($data['payment_method'] ?? null) === 'vietqr'
+    && !app(VietQrSettings::class)->isEnabled()
+) {
+    throw ValidationException::withMessages([
+        'payment_method' =>
+            'Thanh toán QR đang bị tắt bởi quản trị viên.'
+    ]);
+}
             $request->merge([
                 'customer_name'=>'Khách tại quầy',
                 'order_id'=>$editing?->id,
@@ -275,6 +288,13 @@ public function quote(
                 $payment = DB::table('payments')->where('order_id',$id)->latest('id')->first();
                 return response()->json(['success'=>true,'order'=>$order,'payment'=>$payment],201);
             }
+            if (
+    !$editing &&
+    $data['action'] === 'pay_now' &&
+    ($data['payment_method'] ?? null) === 'vietqr'
+) {
+    app(VietQrPaymentService::class)->create($id);
+}
             return response()->json(['success'=>true,'message'=>'Đã lưu đơn. Pha chế nhận đơn sau khi thanh toán.','payment_url'=>route('cashier.payment',['order_id'=>$id])],201);
         },3);
     }
@@ -310,13 +330,95 @@ public function quote(
         $payments = $order ? DB::table('payments')->where('order_id',$order->id)->orderBy('id')->get() : collect();
         $due = $order ? max(0,round((float)$order->total_amount-(float)$order->paid,2)) : 0;
         $bank = config('vietqr');
-        $qr = $order && $due > 0 && in_array($order->status,self::OPEN,true) && $this->bankReady()
-            ? 'https://img.vietqr.io/image/'.$bank['bank_bin'].'-'.$bank['account_number'].'-compact2.png?'.http_build_query(['amount'=>number_format($due,0,'.',''),'addInfo'=>$order->order_code,'accountName'=>$bank['account_name']]) : null;
+        $service = app(VietQrPaymentService::class);
+
+$qrRequest = $order
+    ? $service->pending($order->id)
+    : null;
+
+$bank = $qrRequest
+    ? (array) $qrRequest
+    : [];
+
+$qr = null;
+
+if (
+    $qrRequest &&
+    $due > 0 &&
+    (float) $qrRequest->amount === (float) $due &&
+    in_array($order->status, self::OPEN, true)
+) {
+    $qr = $service->imageUrl($qrRequest);
+}
+
+$qrEnabled = app(VietQrSettings::class)->isEnabled();
         // VietQR works with integer VND amounts only.
         if (floor($due) != $due) $qr = null;
-        return view('cashier.payment',compact('unpaid','order','items','options','payments','due','qr','bank'));
+        return view('cashier.payment', compact(
+    'unpaid',
+    'order',
+    'items',
+    'options',
+    'payments',
+    'due',
+    'qr',
+    'bank',
+    'qrRequest',
+    'qrEnabled'
+));
     }
+public function createQr(int $id)
+{
+    app(VietQrPaymentService::class)->create($id);
 
+    return redirect()->route('cashier.payment', [
+        'order_id' => $id,
+        'open_qr' => 1
+    ]);
+}
+
+public function cancelQr(Request $request, int $id)
+{
+    $request->validate([
+    'payment_request_id' => 'required|integer'
+]);
+
+    DB::transaction(function () use ($request, $id) {
+
+        $order = DB::table('orders')
+            ->where('id', $id)
+            ->lockForUpdate()
+            ->first();
+
+        abort_unless($order, 404);
+
+        $payment = DB::table('payment_requests')
+            ->where('order_id', $id)
+            ->where('id', $request->payment_request_id)
+            ->where('status', 'pending')
+            ->lockForUpdate()
+            ->first();
+
+        abort_unless($payment, 404);
+
+        DB::table('payment_requests')
+            ->where('id', $payment->id)
+            ->update([
+                'status' => 'cancelled',
+                'updated_at' => now()
+            ]);
+
+        $this->audit(
+            $request,
+            $id,
+            'vietqr_cancel',
+            $payment->reference_code
+        );
+
+    }, 3);
+
+    return back()->with('success', 'Đã hủy yêu cầu QR.');
+}
     private function bankReady(): bool
     {
         return preg_match('/^[0-9]{6}$/',(string)config('vietqr.bank_bin')) === 1
@@ -324,52 +426,126 @@ public function quote(
             && trim((string)config('vietqr.account_name')) !== '';
     }
 
-    public function process(Request $request, int $id, CashierController $cashier)
-    {
-        $data = $request->validate([
-            'method'=>'required|in:cash,vietqr','cash_received'=>'required_if:method,cash|nullable|numeric|min:0|max:9999999999',
-            'confirmed' => 'exclude_unless:method,vietqr|required|accepted','transfer_reference'=>'required_if:method,vietqr|nullable|string|max:100',
-            'expected_due'=>'required|numeric|min:0'
-        ]);
-        DB::transaction(function () use ($request,$id,$cashier,$data) {
-            $order = DB::table('orders')->where('id',$id)->lockForUpdate()->first();
-            abort_unless($order,404);
-            if (!in_array($order->status,self::OPEN,true)) throw ValidationException::withMessages(['method'=>'Đơn đã đóng.']);
-            $paid = (float)DB::table('payments')->where('order_id',$id)->where('status','completed')->sum('amount');
-            $due = round((float)$order->total_amount-$paid,2);
-            if ($due <= 0 || abs($due-(float)$data['expected_due']) > 0.001) throw ValidationException::withMessages(['method'=>'Số dư đã thay đổi. Hãy tải lại trang.']);
-            if ($data['method'] === 'cash') {
-                $request->merge(['amount'=>$due]);
-                $cashier->cashPayment($request,$id);
-                return;
-            }
-            if (!$this->bankReady() || floor($due) != $due) throw ValidationException::withMessages(['method'=>'VietQR chưa được cấu hình hoặc số tiền không hợp lệ.']);
-            $ref = trim($data['transfer_reference']);
-            if ($ref === '') throw ValidationException::withMessages(['transfer_reference'=>'Nhập mã giao dịch ngân hàng.']);
-            // Unique payment_code also prevents reusing the same transfer reference concurrently.
-            $code = 'QR-'.hash('sha256',strtoupper($ref));
-            if (DB::table('payments')->where('payment_code',$code)->exists()) throw ValidationException::withMessages(['transfer_reference'=>'Mã giao dịch đã được sử dụng.']);
-            $inserted = DB::table('payments')->insertOrIgnore([
-                'order_id'=>$id,'payment_code'=>$code,'method'=>'vietqr','status'=>'completed','amount'=>$due,
-                'provider'=>'VietQR-manual','provider_transaction_id'=>$ref,'qr_content'=>$order->order_code,
-                'paid_at'=>now(),'created_at'=>now(),'updated_at'=>now(),
-            ]);
-            if ($inserted !== 1) throw ValidationException::withMessages(['transfer_reference'=>'Không ghi được giao dịch (có thể bị trùng).']);
-            DB::table('barista_order_state')->insertOrIgnore(['order_id'=>$id,'preparation_status'=>'queue','created_at'=>now(),'updated_at'=>now()]);
-            DB::table('orders')->where('id',$id)->update(['status'=>'completed','completed_at'=>now(),'updated_at'=>now()]);
-            app(PromotionService::class)->confirm($id);
-            $this->releaseTable($order);
-            $this->audit($request,$id,'vietqr_manual_confirmation',$ref);
-        },3);
-        return redirect()->route('cashier.payment',['order_id'=>$id])->with('success','Đã ghi nhận thanh toán.');
-    }
+    public function process(
+    Request $request,
+    int $id,
+    CashierController $cashier
+) {
+    $data = $request->validate([
+        'method' => 'required|in:cash',
 
+        'cash_received' =>
+            'required|numeric|min:0|max:9999999999',
+
+        'expected_due' => 'required|numeric|min:0'
+    ]);
+
+    DB::transaction(function () use (
+        $request,
+        $id,
+        $cashier,
+        $data
+    ) {
+
+        $order = DB::table('orders')
+            ->where('id', $id)
+            ->lockForUpdate()
+            ->first();
+
+        abort_unless($order, 404);
+
+        if (!in_array($order->status, self::OPEN, true)) {
+
+            throw ValidationException::withMessages([
+                'method' => 'Đơn hàng đã đóng.'
+            ]);
+        }
+
+        $paid = (float) DB::table('payments')
+            ->where('order_id', $id)
+            ->where('status', 'completed')
+            ->sum('amount');
+
+        $due = round(
+            (float) $order->total_amount - $paid,
+            2
+        );
+
+        if (
+            $due <= 0 ||
+            abs($due - (float) $data['expected_due']) > 0.001
+        ) {
+
+            throw ValidationException::withMessages([
+                'method' => 'Số tiền đã thay đổi. Hãy tải lại trang.'
+            ]);
+        }
+
+        app(VietQrPaymentService::class)
+            ->assertNoPending($id);
+
+        $request->merge([
+            'amount' => $due
+        ]);
+
+        $cashier->cashPayment($request, $id);
+
+    }, 3);
+
+    return redirect()
+        ->route('cashier.payment', [
+            'order_id' => $id
+        ])
+        ->with('success', 'Đã ghi nhận thanh toán.');
+}
+public function paymentStatus(int $id)
+{
+    $order = DB::table('orders')
+        ->where('id', $id)
+        ->first();
+
+    abort_unless($order, 404);
+
+    $paid = (float) DB::table('payments')
+        ->where('order_id', $id)
+        ->where('status', 'completed')
+        ->sum('amount');
+
+    $due = max(0, round(
+        (float) $order->total_amount - $paid,
+        2
+    ));
+
+    $isPaid =
+        $due <= 0 &&
+        $order->status === 'completed';
+
+    $qrRequest = DB::table('payment_requests')
+        ->where('order_id', $id)
+        ->orderByDesc('id')
+        ->first();
+
+    return response()->json([
+        'order_id' => $order->id,
+        'order_code' => $order->order_code,
+        'order_status' => $order->status,
+        'paid' => $isPaid,
+        'total_amount' => (float) $order->total_amount,
+        'paid_amount' => $paid,
+        'remaining_amount' => $due,
+        'qr_request_id' => $qrRequest->id ?? null,
+        'qr_status' => $qrRequest->status ?? null,
+        'stock_pending' =>
+            !empty($order->stock_deduction_error),
+    ])->header('Cache-Control', 'no-store');
+}
     public function cancel(Request $request, int $id)
     {
         $data = $request->validate(['reason'=>'required|string|max:500','item_id'=>'nullable|integer']);
         DB::transaction(function () use ($request,$id,$data) {
             $order = DB::table('orders')->where('id',$id)->lockForUpdate()->first();
             abort_unless($order,404);
+            app(VietQrPaymentService::class)->assertNoPending($id);
             if (!in_array($order->status,['pending','confirmed'],true) || DB::table('payments')->where('order_id',$id)->where('status','completed')->exists()
                 || DB::table('order_items')->where('order_id',$id)->whereNotNull('stock_deducted_at')->exists()
                 || DB::table('order_items')->where('order_id',$id)->whereNotIn('status',['pending','cancelled'])->exists()
@@ -399,6 +575,14 @@ public function quote(
             DB::table('cafe_tables')->where('id',$order->table_id)->where('status','occupied')->update(['status'=>'available','updated_at'=>now()]);
         }
     }
+    public function paymentSettings()
+{
+    $settings = app(VietQrSettings::class);
+
+    return response()->json([
+        'qr_enabled' => $settings->isEnabled(),
+    ])->header('Cache-Control', 'no-store');
+}
 
     private function audit(Request $request,int $id,string $action,string $reason): void
     {

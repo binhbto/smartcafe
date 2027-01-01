@@ -6,7 +6,8 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
-
+use App\Services\VietQrPaymentService;
+use App\Services\PaymentService;
 class CashierController extends Controller
 {
     private const OPEN = ['pending', 'confirmed', 'preparing', 'ready'];
@@ -134,6 +135,7 @@ class CashierController extends Controller
         return DB::transaction(function () use ($request,$data,$internalOrderCode) {
             $type = $data['order_type'] ?? 'dine_in';
             $table = $type === 'dine_in' ? DB::table('cafe_tables')->where('id',$data['table_id'])->lockForUpdate()->first() : null;
+
             if ($type === 'dine_in' && (!$table || in_array($table->status,['inactive','reserved'],true))) {
                 throw ValidationException::withMessages(['table_id'=>'Bàn không nhận đơn mới.']);
             }
@@ -142,6 +144,7 @@ class CashierController extends Controller
                 if (!$order || (int)$order->table_id !== (int)($table?->id) || $order->order_type !== $type || !in_array($order->status,self::OPEN,true)) {
                     throw ValidationException::withMessages(['order_id'=>'Hóa đơn không còn khả dụng tại bàn này.']);
                 }
+                app(VietQrPaymentService::class)->assertNoPending($order->id);
                 $orderId = $order->id;
             } else {
 
@@ -288,6 +291,7 @@ $total = $promotion['total_amount'];
             if (!$order || (int)$order->table_id !== (int)$data['table_id'] || !in_array($order->status, self::OPEN, true)) {
                 throw ValidationException::withMessages(['order_id' => 'Hóa đơn không còn hợp lệ.']);
             }
+            app(VietQrPaymentService::class)->assertNoPending($orderId);
             $paid = (int)round((float)DB::table('payments')->where('order_id', $orderId)
                 ->where('status', 'completed')->sum('amount') * 100);
             $due = (int)round((float)$order->total_amount * 100) - $paid;
@@ -301,16 +305,7 @@ $total = $promotion['total_amount'];
                 'cash_received' => $received / 100, 'change_amount' => ($received - $due) / 100,
                 'paid_at' => now(), 'created_at' => now(), 'updated_at' => now(),
             ]);
-            DB::table('barista_order_state')->insertOrIgnore(['order_id'=>$orderId,'preparation_status'=>'queue','created_at'=>now(),'updated_at'=>now()]);
-            DB::table('orders')->where('id', $orderId)->update([
-                'status' => 'completed', 'completed_at' => now(), 'updated_at' => now(),
-            ]);
-            $others = DB::table('orders')->where('table_id', $data['table_id'])
-                ->where('id', '!=', $orderId)->whereIn('status', self::OPEN)->exists();
-            if (!$others) {
-                DB::table('cafe_tables')->where('id', $data['table_id'])
-                    ->update(['status' => 'available', 'updated_at' => now()]);
-            }
+            app(PaymentService::class)->completeLocked($order);
             return response()->json([
                 'order_id' => $orderId, 'payment_id' => $paymentId,
                 'new_item_ids' => $newIds, 'completed' => true,
@@ -327,6 +322,7 @@ $total = $promotion['total_amount'];
             if (!$order || !in_array($order->status,self::OPEN,true)) {
                 throw ValidationException::withMessages(['order'=>'Hóa đơn đã đóng hoặc không tồn tại.']);
             }
+            app(VietQrPaymentService::class)->assertNoPending($orderId);
             $paid = (int)round((float)DB::table('payments')->where('order_id',$orderId)->where('status','completed')->sum('amount')*100);
             $due = max(0,(int)round((float)$order->total_amount*100)-$paid);
             $amount = (int)round((float)$data['amount']*100);
@@ -341,16 +337,13 @@ $total = $promotion['total_amount'];
                 'paid_at'=>now(),'created_at'=>now(),'updated_at'=>now(),
             ]);
             $remaining = ($due-$amount)/100;
-            if ($remaining == 0) {
-                app(PromotionService::class)->confirm($orderId);
-                DB::table('barista_order_state')->insertOrIgnore(['order_id'=>$orderId,'preparation_status'=>'queue','created_at'=>now(),'updated_at'=>now()]);
-                DB::table('orders')->where('id',$orderId)->update(['status'=>'completed','completed_at'=>now(),'updated_at'=>now()]);
-                if ($order->table_id) {
-                    $others = DB::table('orders')->where('table_id',$order->table_id)->where('id','!=',$orderId)
-                        ->whereIn('status',self::OPEN)->exists();
-                    if (!$others) DB::table('cafe_tables')->where('id',$order->table_id)->update(['status'=>'available','updated_at'=>now()]);
-                }
-            }
+
+
+if ($remaining == 0) {
+
+    app(PaymentService::class)->completeLocked($order);
+
+}
             return response()->json(['remaining'=>$remaining,'completed'=>$remaining==0,'change'=>($received-$amount)/100]);
         },3);
     }

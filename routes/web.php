@@ -1,4 +1,5 @@
 <?php
+use App\Http\Controllers\SePayWebhookController;
 use App\Http\Controllers\CafeTableController;
 use App\Http\Controllers\CustomerOrderController;
 use Illuminate\Support\Facades\Route;
@@ -24,10 +25,16 @@ Route::middleware(['auth', 'can:access-cashier'])->prefix('cashier')->name('cash
     Route::get('/', [CashierController::class, 'index'])->name('dashboard');
     Route::get('/pos', [IntegratedCashierController::class, 'pos'])->name('pos');
     Route::post('/pos/quote', [IntegratedCashierController::class, 'quote'])
-    ->name('pos.quote');
+        ->name('pos.quote');
     Route::post('/pos', [IntegratedCashierController::class, 'store'])->name('pos.store');
     Route::get('/orders', [IntegratedCashierController::class, 'orders'])->name('orders');
     Route::get('/payment', [IntegratedCashierController::class, 'payment'])->name('payment');
+    Route::get('/payment/{id}/status', [
+    IntegratedCashierController::class,
+    'paymentStatus'
+])
+    ->whereNumber('id')
+    ->name('payment.status');
     Route::post('/payment/{id}', [IntegratedCashierController::class, 'process'])->whereNumber('id')->name('payment.process');
     Route::post('/orders/{id}/cancel', [IntegratedCashierController::class, 'cancel'])->whereNumber('id')->name('orders.cancel');
     Route::get('/api/invoices', [CashierController::class, 'invoices'])->name('invoices');
@@ -38,7 +45,25 @@ Route::middleware(['auth', 'can:access-cashier'])->prefix('cashier')->name('cash
     Route::post('/api/checkout', [CashierController::class, 'checkout'])->name('checkout');
     Route::post('/api/orders/items', [CashierController::class, 'addItems'])->name('items');
     Route::post('/api/orders/{orderId}/cash', [CashierController::class, 'cashPayment'])->name('cash');
+    Route::get(
+        '/payment/settings',
+        [IntegratedCashierController::class, 'paymentSettings']
+    )->name('payment.settings');
+    Route::post(
+        '/payment/{id}/qr',
+        [IntegratedCashierController::class, 'createQr']
+    )
+        ->whereNumber('id')
+        ->name('payment.qr');
+
+    Route::post(
+        '/payment/{id}/qr/cancel',
+        [IntegratedCashierController::class, 'cancelQr']
+    )
+        ->whereNumber('id')
+        ->name('payment.qr.cancel');
 });
+
 Route::middleware(['auth', 'can:access-barista'])->prefix('barista')->name('barista.')->group(function () {
     Route::get('/', [BaristaController::class, 'index'])->name('dashboard');
     Route::prefix('api')->name('api.')->group(function () {
@@ -51,16 +76,68 @@ Route::middleware(['auth', 'can:access-barista'])->prefix('barista')->name('bari
         Route::post('/stock/{productId}/toggle', [BaristaController::class, 'toggleStock'])->name('toggle-stock');
     });
 });
-
+Route::post('/webhooks/sepay', [
+    SePayWebhookController::class,
+    'receive'
+])->name('sepay.webhook');
+Route::post('/webhooks/sepay/test', [
+    SePayWebhookController::class,
+    'test'
+])->name('sepay.webhook.test');
 Route::prefix('order')->name('customer.')->group(function () {
-    Route::get('/table/{token}', [CustomerOrderController::class, 'page'])->name('page');
-    Route::get('/table/{token}/bootstrap', [CustomerOrderController::class, 'bootstrap'])->name('bootstrap');
-    Route::post('/table/{token}/orders', [CustomerOrderController::class, 'store'])->middleware('throttle:10,1')->name('store');
-    Route::get('/orders/{orderId}/status', [CustomerOrderController::class, 'status'])->name('status');
+
+    // Giao diện đặt món
+    Route::get('/table/{token}',
+        [CustomerOrderController::class, 'page'])
+        ->block(30, 30)
+        ->name('page');
+
+    // Tải dữ liệu thực đơn
+    Route::get('/table/{token}/bootstrap',
+        [CustomerOrderController::class, 'bootstrap'])
+        ->block(30, 30)
+        ->name('bootstrap');
+
+    // Bắt đầu phiên gọi món
+    Route::post('/table/{token}/session',
+        [CustomerOrderController::class, 'startSession'])
+        ->middleware('throttle:20,1')
+        ->block(30, 30)
+        ->name('session.start');
+
+    // Tính tiền và khuyến mãi
     Route::post('/table/{token}/quote',
-    [CustomerOrderController::class, 'quote'])
-    ->middleware('throttle:120,1')
-    ->name('quote');
+        [CustomerOrderController::class, 'quote'])
+        ->middleware('throttle:120,1')
+        ->block(30, 30)
+        ->name('quote');
+
+    // Xác nhận đặt món
+    Route::post('/table/{token}/orders',
+        [CustomerOrderController::class, 'store'])
+        ->middleware('throttle:10,1')
+        ->block(30, 30)
+        ->name('store');
+
+    // Theo dõi trạng thái đơn hàng
+    Route::get('/orders/{orderId}/status',
+        [CustomerOrderController::class, 'status'])
+        ->whereNumber('orderId')
+        ->block(30, 30)
+        ->name('status');
+
+    // Tạo QR thanh toán
+    Route::post('/orders/{orderId}/payment/qr',
+        [CustomerOrderController::class, 'createQr'])
+        ->whereNumber('orderId')
+        ->middleware('throttle:10,1')
+        ->block(30, 30)
+        ->name('payment.qr');
+        Route::get('/table/{token}/orders',
+    [CustomerOrderController::class, 'sessionOrders'])
+    ->block(30, 30)
+    ->name('orders.index');
+
 });
 // Dashboard
 Route::middleware(['auth', 'can:access-admin'])
@@ -68,32 +145,78 @@ Route::middleware(['auth', 'can:access-admin'])
     ->name('admin.')
     ->group(function () {
         // Quản lý bàn và QR
-Route::get('/management/tables',
-    [CafeTableController::class, 'index']);
+        Route::get(
+            '/management/tables',
+            [CafeTableController::class, 'index']
+        );
 
-Route::post('/management/tables',
-    [CafeTableController::class, 'store']);
+        Route::post(
+            '/management/tables',
+            [CafeTableController::class, 'store']
+        );
 
-Route::patch('/management/tables/{id}',
-    [CafeTableController::class, 'update'])
-    ->whereNumber('id');
+        Route::patch(
+            '/management/tables/{id}',
+            [CafeTableController::class, 'update']
+        )
+            ->whereNumber('id');
 
-Route::patch('/management/tables/{id}/toggle',
-    [CafeTableController::class, 'toggle'])
-    ->whereNumber('id');
+        Route::patch(
+            '/management/tables/{id}/toggle',
+            [CafeTableController::class, 'toggle']
+        )
+            ->whereNumber('id');
+        // Quản lý cấu hình thanh toán
 
-Route::post('/management/tables/{id}/qr',
-    [CafeTableController::class, 'qr'])
-    ->whereNumber('id');
+        Route::get(
+            '/management/payment',
+            [
+                \App\Http\Controllers\AdminManagementController::class,
+                'paymentSettings'
+            ]
+        );
+
+        Route::post(
+            '/management/payment',
+            [
+                \App\Http\Controllers\AdminManagementController::class,
+                'savePaymentSettings'
+            ]
+        );
+
+        Route::patch(
+            '/management/payment/{id}/toggle',
+            [
+                \App\Http\Controllers\AdminManagementController::class,
+                'togglePaymentSettings'
+            ]
+        )
+            ->whereNumber('id');
+
+        Route::delete(
+            '/management/payment/{id}',
+            [
+                \App\Http\Controllers\AdminManagementController::class,
+                'deletePaymentSettings'
+            ]
+        )
+            ->whereNumber('id');
+        Route::post(
+            '/management/tables/{id}/qr',
+            [CafeTableController::class, 'qr']
+        )
+            ->whereNumber('id');
         Route::get('/kpi', [RevenueTargetController::class, 'index']);
         Route::post('/kpi', [RevenueTargetController::class, 'store']);
         Route::put('/kpi/{id}', [RevenueTargetController::class, 'update'])->whereNumber('id');
         Route::delete('/kpi/{id}', [RevenueTargetController::class, 'destroy'])->whereNumber('id');
         Route::get('/management', [\App\Http\Controllers\AdminManagementController::class, 'index'])->name('management');
         Route::post('/management/accounts', [\App\Http\Controllers\AdminManagementController::class, 'account'])->name('accounts');
-        Route::patch('/management/staff/{id}',
-    [\App\Http\Controllers\AdminManagementController::class, 'staffAccount'])
-    ->whereNumber('id');
+        Route::patch(
+            '/management/staff/{id}',
+            [\App\Http\Controllers\AdminManagementController::class, 'staffAccount']
+        )
+            ->whereNumber('id');
         // Dashboard
         Route::get('/dashboard', [A::class, 'index'])
             ->name('dashboard');
@@ -182,5 +305,4 @@ Route::post('/management/tables/{id}/qr',
 
         Route::get('/payrolls/{id}', [A::class, 'payrollDetail'])
             ->whereNumber('id');
-
     });

@@ -530,9 +530,18 @@
             <button type="button" id="tabPayCash" class="filter-chip active" style="text-align: center; padding: 12px; font-weight: 800;" onclick="switchPayTab('cash')">
                 💵 Tiền mặt
             </button>
-            <button type="button" id="tabPayQR" class="filter-chip" style="text-align: center; padding: 12px; font-weight: 800;" onclick="switchPayTab('vietqr')">
-                📱 VietQR
-            </button>
+            <button type="button"
+    id="tabPayQR"
+    class="filter-chip"
+    style="display: none;
+           text-align: center;
+           padding: 12px;
+           font-weight: 800;"
+    onclick="switchPayTab('vietqr')">
+
+    📱 VietQR
+
+</button>
         </div>
 
         <!-- Khung 1: Tiền mặt -->
@@ -639,6 +648,8 @@
     window.posTables = {{ Illuminate\Support\Js::from($tables) }};
     window.posEditing = {{ Illuminate\Support\Js::from($editing ? ['id'=>$editing->id,'table_id'=>$editing->table_id] : null) }};
     window.posStoreUrl = "{{ route('cashier.pos.store') }}";
+    window.posPaymentSettingsUrl =
+    "{{ route('cashier.payment.settings') }}";
     window.posQuoteUrl = "{{ route('cashier.pos.quote') }}";
 </script>
 <script src="{{ asset('js/cashier-pos.js') }}?v={{ time() }}"></script>

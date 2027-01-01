@@ -432,6 +432,7 @@
         // 7. THANH TỔNG HỢP MẺ PHA CHẾ THÔNG MINH (FIFO SMART BATCH BAR)
         function renderFifoBatchBar() {
             const container = document.getElementById('batch-summary-container');
+             if (!container) return;
             const orders = sortOrdersFifo(kdsOrders.filter(o => o.status === 'brewing'));
             if (!orders.length) {
                 container.innerHTML = '<div class="w-full bg-white/85 rounded-xl border border-dashed border-roast/20 py-3 px-4 text-xs text-roast/75">Chưa có đơn đang pha chế. Nhận tối đa 3 đơn theo FIFO từ cột Chờ pha chế.</div>';

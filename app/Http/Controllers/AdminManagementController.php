@@ -1,13 +1,14 @@
 <?php
 
 namespace App\Http\Controllers;
-
+use Illuminate\Validation\ValidationException;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rule;
+use App\Services\VietQrSettings;
 
 class AdminManagementController extends Controller
 {
@@ -143,4 +144,374 @@ class AdminManagementController extends Controller
         DB::table('users')->where('id',$id)->update($payload);
         return back()->with('message','Đã lưu tài khoản.');
     }
+public function paymentSettings()
+{
+    return response()->json([
+
+        'settings' => VietQrSettings::all(),
+
+        'active' => VietQrSettings::get(),
+
+        'qr_enabled' => VietQrSettings::isEnabled()
+
+    ]);
+}
+public function savePaymentSettings(Request $request)
+{
+    $banks = config('vietqr.banks', []);
+
+    $data = $request->validate([
+
+        'id' => [
+            'nullable',
+            'integer',
+            Rule::exists('payment_settings', 'id')
+                ->whereNull('archived_at')
+        ],
+
+        'bank_bin' => [
+            'required',
+            'string',
+            Rule::in(array_map('strval', array_keys($banks)))
+        ],
+
+        'account_number' => [
+            'required',
+            'string',
+            'regex:/^[0-9]{4,30}$/'
+        ],
+
+        'account_name' => [
+            'required',
+            'string',
+            'max:150'
+        ],
+
+        'current_password' => [
+            'required',
+            'current_password'
+        ],
+
+    ], [
+
+        'bank_bin.required' =>
+            'Vui lòng chọn ngân hàng.',
+
+        'bank_bin.in' =>
+            'Ngân hàng không hợp lệ.',
+
+        'account_number.required' =>
+            'Vui lòng nhập số tài khoản.',
+
+        'account_number.regex' =>
+            'Số tài khoản không hợp lệ.',
+
+        'account_name.required' =>
+            'Vui lòng nhập tên chủ tài khoản.',
+
+        'current_password.required' =>
+            'Vui lòng nhập mật khẩu Admin.',
+
+        'current_password.current_password' =>
+            'Mật khẩu Admin không chính xác.',
+
+    ]);
+
+    $id = $data['id'] ?? null;
+
+    $savedId = DB::transaction(function () use (
+        $request,
+        $data,
+        $banks,
+        $id
+    ) {
+
+        DB::table('users')
+            ->where('id', $request->user()->id)
+            ->lockForUpdate()
+            ->first();
+
+        // Kiểm tra trùng tài khoản trong cùng ngân hàng
+        $duplicate = DB::table('payment_settings')
+            ->where('bank_bin', $data['bank_bin'])
+            ->where('account_number', $data['account_number'])
+            ->whereNull('archived_at')
+            ->when($id, function ($query) use ($id) {
+                $query->where('id', '!=', $id);
+            })
+            ->exists();
+
+        if ($duplicate) {
+
+            throw ValidationException::withMessages([
+                'account_number' =>
+                    'Tài khoản ngân hàng này đã tồn tại.'
+            ]);
+
+        }
+
+        $payload = [
+
+            'bank_name' => $banks[$data['bank_bin']],
+
+            'bank_bin' => $data['bank_bin'],
+
+            'account_number' => $data['account_number'],
+
+            'account_name' =>
+                mb_strtoupper($data['account_name']),
+
+            'updated_at' => now(),
+
+        ];
+
+        if ($id) {
+
+            $setting = DB::table('payment_settings')
+                ->where('id', $id)
+                ->whereNull('archived_at')
+                ->lockForUpdate()
+                ->first();
+
+            abort_unless($setting, 404);
+
+            DB::table('payment_settings')
+                ->where('id', $id)
+                ->update($payload);
+
+        } else {
+
+            $payload['qr_enabled'] = 0;
+
+            $payload['created_at'] = now();
+
+            $id = DB::table('payment_settings')
+                ->insertGetId($payload);
+
+        }
+
+        DB::table('audit_logs')->insert([
+
+            'user_id' => $request->user()->id,
+
+            'action' => 'save_payment_settings',
+
+            'entity_type' => 'payment_settings',
+
+            'entity_id' => $id,
+
+            'ip_address' => $request->ip(),
+
+            'created_at' => now(),
+
+        ]);
+
+        return $id;
+
+    }, 3);
+
+    return response()->json([
+
+        'message' => 'Đã lưu tài khoản ngân hàng.',
+
+        'id' => $savedId
+
+    ]);
+}
+public function togglePaymentSettings(
+    Request $request,
+    int $id
+)
+{
+    $data = $request->validate([
+
+        'qr_enabled' => [
+            'required',
+            'boolean'
+        ],
+
+        'current_password' => [
+            'required',
+            'current_password'
+        ],
+
+    ], [
+
+        'current_password.required' =>
+            'Vui lòng nhập mật khẩu Admin.',
+
+        'current_password.current_password' =>
+            'Mật khẩu Admin không chính xác.',
+
+    ]);
+
+    DB::transaction(function () use ($request, $data, $id) {
+
+        DB::table('users')
+            ->where('id', $request->user()->id)
+            ->lockForUpdate()
+            ->first();
+
+        $setting = DB::table('payment_settings')
+            ->where('id', $id)
+            ->whereNull('archived_at')
+            ->lockForUpdate()
+            ->first();
+
+        abort_unless($setting, 404);
+
+        if ($data['qr_enabled']) {
+
+            // Kiểm tra cấu hình trước khi bật
+            if (
+                !isset(config('vietqr.banks')[$setting->bank_bin])
+                || !preg_match('/^[0-9]{4,30}$/', $setting->account_number)
+                || trim($setting->account_name) === ''
+            ) {
+                throw ValidationException::withMessages([
+                    'qr_enabled' =>
+                        'Thông tin tài khoản ngân hàng chưa hợp lệ.'
+                ]);
+            }
+
+            // Tắt tất cả cấu hình đang sử dụng
+            DB::table('payment_settings')
+                ->where('qr_enabled', 1)
+                ->update([
+                    'qr_enabled' => 0,
+                    'updated_at' => now()
+                ]);
+
+            // Bật cấu hình được chọn
+            DB::table('payment_settings')
+                ->where('id', $id)
+                ->update([
+                    'qr_enabled' => 1,
+                    'updated_at' => now()
+                ]);
+
+        } else {
+
+            // Chỉ tắt cấu hình được chọn
+            DB::table('payment_settings')
+                ->where('id', $id)
+                ->update([
+                    'qr_enabled' => 0,
+                    'updated_at' => now()
+                ]);
+
+        }
+
+        DB::table('audit_logs')->insert([
+
+            'user_id' => $request->user()->id,
+
+            'action' => $data['qr_enabled']
+                ? 'enable_payment_settings'
+                : 'disable_payment_settings',
+
+            'entity_type' => 'payment_settings',
+
+            'entity_id' => $id,
+
+            'ip_address' => $request->ip(),
+
+            'created_at' => now(),
+
+        ]);
+
+    }, 3);
+
+    return response()->json([
+
+        'message' => $data['qr_enabled']
+
+            ? 'Đã chuyển tài khoản thanh toán.'
+
+            : 'Đã tắt cấu hình thanh toán.'
+
+    ]);
+}
+public function deletePaymentSettings(
+    Request $request,
+    int $id
+)
+{
+    $request->validate([
+
+        'current_password' => [
+            'required',
+            'current_password'
+        ]
+
+    ], [
+
+        'current_password.required' =>
+            'Vui lòng nhập mật khẩu Admin.',
+
+        'current_password.current_password' =>
+            'Mật khẩu Admin không chính xác.'
+
+    ]);
+
+    DB::transaction(function () use ($request, $id) {
+
+        DB::table('users')
+            ->where('id', $request->user()->id)
+            ->lockForUpdate()
+            ->first();
+
+        $setting = DB::table('payment_settings')
+            ->where('id', $id)
+            ->whereNull('archived_at')
+            ->lockForUpdate()
+            ->first();
+
+        abort_unless($setting, 404);
+
+        if ($setting->qr_enabled) {
+
+            throw ValidationException::withMessages([
+
+                'payment' =>
+                    'Vui lòng tắt tài khoản trước khi xóa.'
+
+            ]);
+
+        }
+
+        DB::table('payment_settings')
+            ->where('id', $id)
+            ->update([
+
+                'archived_at' => now(),
+
+                'updated_at' => now()
+
+            ]);
+
+        DB::table('audit_logs')->insert([
+
+            'user_id' => $request->user()->id,
+
+            'action' => 'archive_payment_settings',
+
+            'entity_type' => 'payment_settings',
+
+            'entity_id' => $id,
+
+            'ip_address' => $request->ip(),
+
+            'created_at' => now(),
+
+        ]);
+
+    }, 3);
+
+    return response()->json([
+
+        'message' => 'Đã xóa cấu hình khỏi danh sách.'
+
+    ]);
+}
 }
